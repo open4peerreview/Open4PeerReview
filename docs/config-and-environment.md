@@ -82,6 +82,30 @@ adopting `supabase/migrations/`). See the migration section in
 For most work, developing against a Supabase **branch** of the hosted project
 (via the Supabase CLI or MCP) is simpler than a full local stack.
 
+### Quick sign-in as a seeded account (local only)
+
+With the local stack running (`npx supabase start`, seeded from
+`supabase/seed.sql`) and `.env.local` pointing `NEXT_PUBLIC_SUPABASE_URL` at
+it (e.g. `http://127.0.0.1:54321`), `npm run dev` shows a **"Dev: sign in as…"**
+row on `/login`: Reviewer, Author, Coordinator, Admin. One click signs in as
+that `@example.test` account and lands on its dashboard (Admin lands on
+`/coordinator`).
+
+The buttons link to `GET /dev/login?as=<reviewer|author|coordinator|admin>`
+(an optional `&next=/path` is kept, like on `/login`), which you can also open
+directly or bookmark.
+
+- **Guard:** both the route and the buttons check on the server that
+  `NODE_ENV === 'development'` **and** `NEXT_PUBLIC_SUPABASE_URL`'s host is
+  `localhost`, `127.0.0.1` or `::1` (and `VERCEL` is unset). Otherwise the
+  buttons don't render and `/dev/login` returns 404 — so it never works against
+  the hosted project, on Vercel previews, or in `next build`/`next start`.
+  Logic lives in `lib/dev-login.ts`; tests in `tests/dev-quick-login/`.
+- **Password:** read from `DEV_SEED_PASSWORD` if set, otherwise from the
+  `crypt('…')` call in `supabase/seed.sql`. Nothing extra to configure.
+- **"Sign-in failed"** means the local stack isn't running or wasn't seeded:
+  `npx supabase start`, then `npx supabase db reset` to re-apply the seed.
+
 ## Type regeneration
 
 `types/database.types.ts` is **generated, never hand-edited**. Whenever the

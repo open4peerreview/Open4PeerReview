@@ -53,9 +53,17 @@ Package manager is npm. Node scripts live in `package.json`.
 - Build script: `extension/build.mjs`. The target OER Hub URL is baked in at build time based on `OERHUB_ENV`, so pick the matching command for where the app is running.
 - `extension/dist/`, `extension/dist.zip`, and `extension/dist.crx` are all gitignored and never committed. Run `npm run build:ext` (or `build:ext:dev`) to generate `extension/dist/` before loading it unpacked, or `npm run package:ext` for a fresh zip — don't assume any of these exist in a fresh clone, and don't try to "update" one in git.
 
+### Local Supabase (Docker)
+A local Supabase stack lives in `supabase/` (`config.toml`, `migrations/`, `seed.sql`); the `supabase` CLI is a devDependency, so use `npx supabase …`. Prefer it for any work that writes data.
+- Start Docker Desktop, then `npx supabase start` (API on `:54321`, Postgres on `:54322`, Studio on `:54323`, local email inbox on `:54324`).
+- `npx supabase db reset` — rebuild the local database from `supabase/migrations/` and run `seed.sql`.
+- `npx supabase status` — prints the local API URL and publishable key; put those in `.env.local` as `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+- `seed.sql` loads the 6 preset rubrics (ids match the hosted project) and four fake accounts — `reviewer@`, `author@`, `coordinator@`, `admin@example.test` — sharing one dev-only password defined in `seed.sql`. No other hosted data is included.
+- Schema changes go in a new file under `supabase/migrations/` (e.g. `npx supabase migration new <name>`), tested locally with `db reset` before they go anywhere else.
+
 ### Environment variables
 Required for the app to run (Supabase + AI):
-- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` — used by both browser and server Supabase clients and by `proxy.ts`.
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` — used by both browser and server Supabase clients and by `proxy.ts`. Point them at either the hosted project or the local stack (see above).
 - `GEMINI_API_KEY` — required by the AI chat route; optional `GEMINI_MODEL` (defaults to `gemini-2.5-flash`).
 
 ### Next.js 16 caveat (see `AGENTS.md`)
@@ -74,13 +82,15 @@ Path alias `@/*` → repo root. Beyond the product-surface breakdown above, here
   - `documents/[documentId]/resource/route.ts` — opens a submission's original resource: returns the source URL, or a freshly signed storage URL for uploaded files (stored upload URLs expire). Uses the signed-in user's client, so RLS applies.
 - **`components/`** — shared UI split by altitude: `ui/` (primitives — Button, Card, Accordion, Chip, …), `patterns/` (compositions), `layout/`, `auth/`, plus `SaveStatusIndicator.tsx` at the root. Each file defines its own local `cx()` merge helper (not a shared import).
 - **`features/ai-chat/`** — a self-contained feature module for the in-app AI assistant: client widget/panel/orb (`AIChatWidget`, `AIChatPanel`, `AIOrbButton`, selection detection, context badges), `server/` prompt builders (`promptBuilder.ts`, `outputSpecs.ts`), and `rubric-data/` (the 6 rubrics as paired `.json`/`.md` plus lookup/standards helpers). This is the AI-assisted-moderation piece from the Hunt Statement and is **not** described elsewhere in this file — treat this module as the source of truth for AI behavior.
-- **`lib/`** — non-UI logic: `supabase/` (browser `client.ts`, `server.ts`, `index.ts`, `queries.ts`, generated `types.ts`, `useUser.ts`, `authorFeedback.ts` — author-side writes on the feedback report: "addressed" / "will address later" flags and revision notes), `anchoring/html.ts` (annotation anchoring), `design-system/token-values.ts` (the extension's flat token mirror — keep in sync with `globals.css`), `oer-platform.ts` (detect OpenStax/Pressbooks/Torus URLs, incl. Pressbooks on custom domains), `url-safety.ts` (server-only SSRF guard for fetching user-submitted OER URLs), `torus.ts`, `snapshot-utils.ts`, `pdf-coords.ts`, `review-save-context.tsx`.
+- **`lib/`** — non-UI logic: `supabase/` (browser `client.ts`, `server.ts`, `index.ts`, `queries.ts`, generated `types.ts`, `useUser.ts`, `authorFeedback.ts` — author-side writes on the feedback report: "addressed" / "will address later" flags and revision notes), `anchoring/html.ts` (annotation anchoring), `design-system/token-values.ts` (the extension's flat token mirror — keep in sync with `globals.css`), `oer-platform.ts` (detect OpenStax/Pressbooks/Torus URLs, incl. Pressbooks on custom domains), `h5p.ts` (find and validate H5P embed URLs in snapshot HTML), `url-safety.ts` (server-only SSRF guard for fetching user-submitted OER URLs), `torus.ts`, `snapshot-utils.ts`, `pdf-coords.ts`, `review-save-context.tsx`.
 - **`hooks/`** — `useReviewAutoSave.ts`, `useReviewTracking.ts`.
 - **`types/`** — `database.types.ts` (Supabase schema types), `index.ts`.
 - **`extension/`** — vanilla-TS Chrome MV3 extension (`src/background.ts`, `content.ts`, `popup.ts`, `dashboard.ts`, `types.ts`, bundled fonts); `manifest.json`; esbuild via `build.mjs`. Separate from the Next.js build — see Commands.
 - **`proxy.ts`** — Next.js 16 middleware equivalent; refreshes the Supabase auth session on every request.
+- **`supabase/`** — local Supabase stack: `config.toml` (ports, auth, the `documents` / `screenshots` / `openstax-snapshots` storage buckets), `migrations/` (starts from `20261125162225_remote_schema.sql`, a baseline pulled from the hosted project), `seed.sql` (preset rubrics + fake test accounts). See Commands.
+- **`docs/`** — longer reference docs (architecture, database, design system, extension, frontend, config and environment). Some predate the local Supabase stack; when they disagree with the code, the code wins.
 
-Note: `schema.sql` is currently empty — the DB schema of record is the Supabase project (reflected in `types/database.types.ts`), not this file.
+Note: `schema.sql` at the repo root is empty and unused. The schema is the migrations in `supabase/migrations/` (the baseline mirrors the hosted project) and the generated `types/database.types.ts`.
 
 ---
 
@@ -264,7 +274,8 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 - Decided at the Oct 7, 2026 team meeting: two environments, because the Supabase free plan allows two projects.
   - **dev**: `main` auto-deploys here, and this is where QA happens.
   - **prod**: deploys only from a tagged release (SemVer, e.g. `v1.4.0`), so prod runs exactly what QA tested.
-- **Setup status is not yet confirmed in this file.** Until the team confirms that a separate dev Supabase project and dev Vercel deployment exist, assume the hosted Supabase project in `.mcp.json` holds **real data**. Ask before running anything locally that writes to it, and never apply schema changes to it directly.
+- **Local:** each developer can run their own database with the local Supabase stack (see Commands). Use it for anything that writes data, and for testing migrations.
+- **Hosted setup status is not yet confirmed in this file.** Until the team confirms that a separate dev Supabase project and dev Vercel deployment exist, assume the hosted Supabase project in `.mcp.json` holds **real data**. Ask before running anything that writes to it, and never apply schema changes to it directly.
 
 ### Rules for AI agents (Claude Code, Cursor, etc.)
 - Never commit or push to `main`, force-push, or delete remote branches. Branch protection on `main` is meant to block these too.
@@ -289,6 +300,7 @@ OER enters the platform three ways (the submission form's source tabs: PDF / URL
 
 - **PDF upload** — rendered with PDF.js (`PDFViewer` / `PDFViewerCanvas`). Reviewers select text to create a highlight.
 - **URL submission** — `/api/snapshot` fetches and stores a snapshot of each page (one primary URL plus optional additional pages), with `lib/url-safety.ts` guarding the fetch. Platform is detected from the hostname (OpenStax, Pressbooks), or from the page HTML for Pressbooks on a custom domain such as `open.maricopa.edu`; anything else is "Other". Rendered in `HtmlViewerCanvas`, with a page selector / prev–next for multi-page submissions. Reviewers select text to create a highlight (anchored via `lib/anchoring/html.ts`).
+  - **H5P activities** in OpenStax/Pressbooks pages: snapshot scripts are stripped, but the snapshot route first records each activity's embed URL (`lib/h5p.ts`) as JSON metadata in the snapshot. `HtmlViewerCanvas` mounts them (`h5pSnapshot.ts`) and `SnapshotH5pPlayers` plays them inline in the console. A reviewer can annotate a whole activity (anchor type `h5p-activity`), since its content can't be text-selected.
 - **OLI Torus** (interactive, can't be ingested) — no in-platform rendering. Reviewers annotate the live Torus page through the browser extension: text highlights, plus a hotspot mode for non-text elements (bounding-box anchor); a screenshot is captured with every annotation. Back in the reviewer console, `TorusAnnotationViewer` shows those screenshots (prev/next) with the annotated region marked.
 
 In every viewer, creating an annotation opens the annotation popup: a comment ("Describe what this evidence shows…"), an optional tag (Action Item / Quick Fix), and links to rubric criteria. Annotations not yet linked to a criterion appear under Unlinked Highlights.
@@ -322,7 +334,7 @@ Partners: CMU Open Learning Initiative (OLI), Maricopa Community Colleges
 Core review workflows are built and functional: author and reviewer dashboards, the reviewer console (annotation + rubric scoring), the review report (author-facing feedback view), the OER submission flow, and a simple onboarding/settings/navbar layer.
 
 Active focus (fall 2026):
-- **Coordinator Dashboard, Release 1** — redesign of the first-version coordinator surface (see the team's Coordinator Dashboard plan).
+- **Coordinator Dashboard, Release 1** — redesign of the first-version coordinator surface (see the team's Coordinator Dashboard plan), tracked in issue #36. Frontend and backend build in parallel against an API contract with mock data (`docs/coordinator/`, `lib/coordinator/`), on the `feature/coordinator-api-contract` branch until it merges.
 - **Browser extension** — the write-capable extension for annotating live OLI Torus pages (text highlights, hotspots, per-annotation screenshots), the reviewer dashboard's Begin/Continue Review entry point, and the screenshot-based panel in the review console. The extension is also being brought into visual alignment with the platform's design tokens, since it was originally built with its own hardcoded styling.
 - **Ingestion** — PDF upload, URL submission (OpenStax, Pressbooks including custom domains such as `open.maricopa.edu`, detected from the page HTML), and OLI Torus, each with its own viewer and interaction elements (see Content Rendering).
 

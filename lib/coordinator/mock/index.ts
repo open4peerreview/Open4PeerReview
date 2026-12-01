@@ -505,10 +505,11 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
       }
       return list.map(myView)
     }),
-    declineDocument: (documentId, note) => run(() => {
+    declineDocument: (documentId, note) => run((notices) => {
       const list = myWaiting(documentId)
       if (!note.trim()) fail('VALIDATION', 'Give a reason.', { field: 'note' })
       for (const a of list) { end(a, 'declined'); a.declineNote = note.trim(); event(documentId, 'assignment_declined', a) }
+      email(notices)
       return null
     }),
   }

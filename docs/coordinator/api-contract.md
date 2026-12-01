@@ -45,7 +45,7 @@ return result.data.books.map((book) => <CoordinatorReviewCard key={book.id} {...
 - **Data** comes only from these functions. A new file that imports `@/lib/coordinator` must not call `supabase.from()`.
 - **Status** is shown as returned. Do not derive it from dates or counts.
 - **Draft text** is never available. Show `progress` numbers until a review is submitted.
-- **Emails** to ask availability, check in, remind a reviewer or remind an author are `mailto:` links built by the frontend. Put several recipients in BCC. Call `logContact` on click.
+- **Emails** to ask availability, check in, remind a reviewer or remind an author are drafts built by the frontend and shown on the screen, with Copy for the addresses and the text, and "Open in email app", a `mailto:` link with several recipients in BCC. Never connect an email account. Call `logContact` once, when the draft is shown.
 - **Notices** can arrive with a successful result. Show them; the action already worked.
 - **Dates** `dueAt` and `completedOn` are calendar days (`2026-12-11`). Other times are UTC timestamps.
 - **Missing values** are `null`.
@@ -78,7 +78,7 @@ Each write returns the updated book unless noted. Only someone with access to th
 | `returnReview` | Only a submitted review. A note is required. | ST-11 |
 | `closeCycle` | With unfinished work, or a rubric without a reviewer, returns `CONFLICT` and `openWork` until called with `cancelOpenWork: true`. Released reviews stay released. Sends no email. | ST-12 |
 | `recordTraining` | Only the reviewer's own college or its district. Today or earlier; `null` clears. Display only: it never blocks an assignment. Returns that reviewer. | ST-18 |
-| `logContact` | Records that an email draft was opened. For `availability_asked` it keeps the pages and date, so Assign can be prefilled from `lastAsk`. Returns `null`. | ST-5, ST-10, ST-14 |
+| `logContact` | Records that an email draft was shown. For `availability_asked` it keeps the pages and date, so Assign can be prefilled from `lastAsk`. Returns `null`. | ST-5, ST-10, ST-14 |
 
 ### Assignment checks
 
@@ -110,9 +110,28 @@ Only a district account can call these.
 |---|---|---|
 | `listMyAssignments` | Current work only. Declined, removed and cancelled work disappears. | ST-7 |
 | `acceptDocument` | Accepts every waiting rubric of this book. A rubric assigned later asks again. | ST-6, ST-7 |
-| `declineDocument` | Declines every waiting rubric of this book. A reason is required. Other reviewers are not affected. Returns `null`. | ST-6, ST-7 |
+| `declineDocument` | Declines every waiting rubric of this book. A reason is required. The note is the reason's label, then `: ` and the reviewer's own note if there is one. For "Other", it is the own note alone. Other reviewers are not affected. Returns `null`. | ST-6, ST-7 |
 
 The existing review console keeps saving and submitting reviews. It will show only assigned rubrics and pages, and submit each rubric on its own.
+
+## Automatic emails
+
+The backend sends these, one per event (ST-13). Each is short fixed text with a link, and never holds review content.
+
+| When | Who gets it | Sent by |
+|---|---|---|
+| A reviewer is assigned, also by reassigning | That reviewer, with a sign-up link if they have no account | `assignReviewer`, `reassign` |
+| A review is submitted or resubmitted | The coordinator | The existing review console |
+| A review is returned | Its reviewer | `returnReview` |
+| A review is released | The author, at `Book.author.email` | `approveReview` |
+| A book is submitted for an author without an account | The author, as an invite | `registerSubmission` |
+| Access is granted | That person | `grantAccess` |
+| An author submits a book to the college | The coordinator | The existing `SubmissionModal` save |
+| A reviewer declines | The coordinator, once for all its rubrics | `declineDocument` |
+
+- **The coordinator** means every coordinator of the managing college, or its district accounts when it has none.
+- **A failed email** never undoes the action. A contract function returns the notice `EMAIL_NOT_SENT`.
+- **No other event sends an email.** `closeCycle`, `setDueDate` and `removeReviewer` send none.
 
 ## Statuses
 

@@ -111,7 +111,7 @@ Two open pull requests touch the same files: [#16](https://github.com/open4peerr
 4. A rubric can have several reviewers. Always show a list.
 5. Draft text is never available. Show the progress numbers.
 6. Disable a button if you like, and still handle the error. The backend decides.
-7. Emails for availability, check-in and reminders open the person's own email app with a `mailto:` link. Call `logContact` when the button is clicked.
+7. Emails for availability, check-in and reminders are drafts shown on the screen, with Copy and an "Open in email app" `mailto:` link. Never connect an email account. Call `logContact` once, when the draft is shown.
 8. Use the components in `components/ui` and the tokens in `app/globals.css`.
 9. Do not use `documents.coordinator_upload`. The current dashboard hides those books.
 

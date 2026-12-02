@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The OER Certification Hub is a peer review platform for Open Educational Resources (OER), built in partnership with CMU's Open Learning Initiative (OLI) and Maricopa Community Colleges. It replaces a slow, email-based review process with an automated "Certification Hub" using standardized rubrics and digital stamps.
 
 **Repository:** github.com/open4peerreview/Open4PeerReview
-**Production (Vercel):** https://annotation-platform-seven.vercel.app (the older `oerhub.vercel.app` URL is stale)
+**Production (Vercel):** https://open4-peer-review.vercel.app (the older `oerhub.vercel.app` and `annotation-platform-seven.vercel.app` URLs are stale)
 **Status:** Active development. Core review workflows are built and functional — author/reviewer dashboards, the reviewer console, the review report (author feedback view), the OER submission flow, onboarding, and settings. Current focus: a new browser-extension-based review workflow for interactive OER (starting with OLI Torus) that can't be ingested and rendered directly into the platform, plus bringing that extension's visual design in line with the platform's design tokens.
 **Program:** METALS Capstone (spring–fall 2026; handover in mid-December 2026)
 **Process:** Lean development with iterative Build–Measure–Learn cycles across multiple MVP releases (Discover → Ideate → Release → Rediscover)
@@ -115,7 +115,7 @@ Rather than a fixed set of lettered "blocks," here's what actually exists today,
 - **Review Report** — read-only split-screen feedback view for authors, reusing the same OER-panel component from the Reviewer Console in a disabled/read-only mode.
 - **OER Submission flow** — icon radio cards for format/scope selection, multi-page upload support.
 - **Onboarding, navbar, settings modal** — built. Note: this is a simpler flow than the more elaborate multi-role/multi-stage onboarding described in the current PRD — that fuller version has not been implemented yet.
-- **Coordinator Dashboard** (`app/coordinator/`) — first version built: submissions grouped into Need Assignment / Under Review / Need Approval buckets plus drafts; upload and submit OER on an author's behalf (save as draft, edit, submit); accept or decline submitted OER; assign reviewers and release a document to them; approve a submitted review or return it to the reviewer with a note. Server actions live in `app/coordinator/actions.ts`; the review-approval page is `app/coordinator/review/[documentId]`. Release 1 will substantially change this surface — check the current plan before large changes.
+- **Coordinator Dashboard** (`app/coordinator/`) — first version built. Review Management has four tabs: Need Assignment, Under Review, Need Approval, Approved. A Members page lists people in the organization. Coordinators can assign reviewers and release a document to them, and approve a submitted review or return it to the reviewer with a note. Submitting OER on an author's behalf is not built yet. `CoordinatorUploadFlow`, `CoordinatorDraftCard`, `EditDraftForm`, `PendingDocActions` and `ReviewerAvailableCard` are not rendered by any page. Server actions live in `app/coordinator/actions.ts`; the review-approval page is `app/coordinator/review/[documentId]`. Release 1 will substantially change this surface, so check the current plan before large changes.
 - **Browser extension (`extension/` folder)** — a write-capable extension purpose-built for reviewing OLI Torus content. Injects a floating Shadow-DOM panel into the live Torus page, mirroring the platform's rubric interface; supports text highlights and hotspot annotations (for non-text elements); captures a screenshot on every annotation. Currently built in vanilla TypeScript with esbuild — it does not share components, build pipeline, or CSS with the Next.js app. Bringing it into visual alignment with the platform is in progress (see Design System below).
 - **Read-only discovery extension** (separate from the above) — scoped in the PRD for surfacing certification badges on external OER sites, for the Adopter role. Backlogged, not started.
 
@@ -276,6 +276,10 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
   - **prod**: deploys only from a tagged release (SemVer, e.g. `v1.4.0`), so prod runs exactly what QA tested.
 - **Local:** each developer can run their own database with the local Supabase stack (see Commands). Use it for anything that writes data, and for testing migrations.
 - **Hosted setup status is not yet confirmed in this file.** Until the team confirms that a separate dev Supabase project and dev Vercel deployment exist, assume the hosted Supabase project in `.mcp.json` holds **real data**. Ask before running anything that writes to it, and never apply schema changes to it directly.
+
+### Local Supabase Safety Rules
+- Don't run `supabase link`, `supabase db push`, or any command with `--linked` or `--remote` unless teammates have approved it. These can change the shared databases.
+- `npx supabase db reset` erases your local data. To apply new migrations and keep it, use `npx supabase migration up`.
 
 ### Rules for AI agents (Claude Code, Cursor, etc.)
 - Never commit or push to `main`, force-push, or delete remote branches. Branch protection on `main` is meant to block these too.

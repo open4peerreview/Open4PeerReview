@@ -11,6 +11,7 @@
     "typecheck:ext": "tsc --noEmit -p extension/tsconfig.json",
     "build:ext": "node extension/build.mjs",
     "build:ext:dev": "cross-env OERHUB_ENV=dev node extension/build.mjs",
+    "build:ext:staging": "cross-env OERHUB_ENV=staging node extension/build.mjs",
     "watch:ext": "node --watch extension/build.mjs",
     "watch:ext:dev": "cross-env OERHUB_ENV=dev node --watch extension/build.mjs",
     "package:ext": "node extension/build.mjs && node extension/package.mjs",

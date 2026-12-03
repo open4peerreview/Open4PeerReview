@@ -13,6 +13,7 @@
 // 4. Retry after 2 s in case the session is set asynchronously.
 
 import type { StoredAuth } from './types';
+import { isAllowedPlatformHostname } from './allowedHosts';
 
 interface SupabaseLocalSession {
   access_token?: string;
@@ -90,10 +91,7 @@ function syncAuth() {
 
 // Runtime guard: *.vercel.app is necessarily broad in the manifest, so narrow it
 // here. Only sync auth if we're actually on a known OER platform origin.
-const ALLOWED_PLATFORM_HOSTNAMES = ['annotation-platform-seven.vercel.app', 'localhost'];
-const PREVIEW_PLATFORM_RE = /^open4peerreview-[a-z0-9]+-allimaeeees-projects\.vercel\.app$/;
-const hn = window.location.hostname;
-const isAllowedPlatform = ALLOWED_PLATFORM_HOSTNAMES.includes(hn) || PREVIEW_PLATFORM_RE.test(hn);
+const isAllowedPlatform = isAllowedPlatformHostname(window.location.hostname);
 if (isAllowedPlatform) {
   // Always stamp the current origin onto stored auth — captures platformUrl even
   // when syncAuth can't read the session from this page (e.g. HttpOnly cookie sessions).

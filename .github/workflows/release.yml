@@ -1,0 +1,81 @@
+name: Release
+
+# Fires when a GitHub Release (or pre-release) is published. Responsible for:
+#   - validating the release tag name
+#   - fast-forwarding `production` to the tagged commit (full releases only —
+#     Vercel deploys production from this branch)
+#   - building the extension and attaching the packaged zip to the release
+#     (every published release, including pre-releases)
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+# Only one release should ever be in flight at a time. Unlike ci.yml's
+# per-ref dedup, this is a single fixed group with cancel-in-progress: false
+# — a second release must queue behind the first, not cancel it mid-push or
+# mid-upload, since this workflow does things (pushing production,
+# publishing a release asset) that are unsafe to interrupt partway through.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Validate, promote production, package extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Validate tag name
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Release tag '$TAG' does not match vMAJOR.MINOR.PATCH with an optional -prerelease suffix (e.g. v1.4.0 or v1.4.0-beta.1). Refusing to continue."
+            exit 1
+          fi
+          echo "Tag '$TAG' is valid."
+
+      - name: Get the code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Verify the tagged commit is reachable from origin/main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The commit tagged $TAG ($(git rev-parse HEAD)) is not reachable from origin/main. Refusing to continue — releases must be cut from main."
+            exit 1
+          fi
+          echo "Tagged commit $(git rev-parse HEAD) is reachable from origin/main."
+
+      - name: Fast-forward production to this release
+        if: github.event.release.prerelease == false
+        run: |
+          git fetch origin production
+          if ! git merge-base --is-ancestor origin/production HEAD; then
+            echo "::error::origin/production is not an ancestor of $TAG — pushing would not be a fast-forward. Refusing to push with force. Resolve the divergence (e.g. check what's on production that isn't on main) and re-run the release."
+            exit 1
+          fi
+          git push origin HEAD:production
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package extension
+        run: npm run package:ext
+
+      - name: Upload extension zip to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" extension/dist.zip --clobber

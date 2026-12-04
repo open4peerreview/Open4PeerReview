@@ -10,8 +10,14 @@ clients over one shared backend:
    OER content hosted in the [OLI Torus](https://oli.cmu.edu) authoring
    environment.
 
-Both talk to the same **Supabase** project. The web app is deployed to
-**Vercel** (production: `annotation-platform-seven.vercel.app`).
+Within a given environment, both clients talk to the same **Supabase**
+project. The web app is deployed to **Vercel** across three environments —
+local (Supabase CLI stack), staging (`main`, auto-deployed, behind Vercel
+deployment protection), and production (`open4-peer-review.vercel.app`,
+deployed from the `production` branch on tagged releases) — each with its own
+Supabase project. See [config-and-environment.md](config-and-environment.md)
+for the full breakdown and [extension.md](extension.md) for how the extension
+targets each one.
 
 ---
 
@@ -27,7 +33,7 @@ Both talk to the same **Supabase** project. The web app is deployed to
 | AI | Google Gemini via `@google/generative-ai` (AI chat feature) |
 | PDF | `pdfjs-dist` + `react-pdf` (PDF review viewer) |
 | Testing | Vitest (`vitest.config.ts`; tests under `features/ai-chat/__tests__/`) |
-| Hosting | Vercel (production: `https://annotation-platform-seven.vercel.app`) |
+| Hosting | Vercel — staging auto-deploys from `main`; production deploys from the `production` branch on a tagged release (production: `https://open4-peer-review.vercel.app`) |
 | Extension | Chrome MV3, bundled separately with esbuild (see [extension.md](extension.md)) |
 
 > ⚠️ **This is not the Next.js in your training data.** Per the repo's
@@ -95,7 +101,7 @@ Data access
 ```
         ┌────────────────────────────────────────────┐
         │              Vercel (CDN/SSR)              │
-        │   annotation-platform-seven.vercel.app     │
+        │     open4-peer-review.vercel.app (prod)    │
         │  ┌──────────────────────────────────────┐  │
         │  │  Next.js 16 app                      │  │
         │  │  proxy.ts (auth gate)                │  │
@@ -116,8 +122,11 @@ Data access
   hydrates client components in the browser.
 - **Vercel** hosts and serves the Next.js app. Deployment is push-based;
   `.vercel` and `.env*` are git-ignored and there is no `vercel.json` (default
-  settings). `next.config.ts` is empty. Preview deploys use
-  `open4peerreview-<hash>-allimaeeees-projects.vercel.app`.
+  settings). `next.config.ts` is empty. Per-branch/PR preview deploys get their
+  own generated Vercel URL (exact hostname pattern not pinned down here — see
+  the open questions in this doc set); `main` additionally auto-deploys to the
+  fixed staging URL `open4-peer-review-git-main-open4-peer-review.vercel.app`,
+  behind Vercel deployment protection.
 - **Supabase** is the single source of truth for auth and data. The web app
   never uses a service-role key in the browser — everything runs through the
   **anon key + Row Level Security** (see [database.md](database.md)). Auth is
@@ -190,15 +199,17 @@ deep links. Three channels connect them:
 2. **Web app → extension (auth handoff).** The extension picks up the reviewer's
    Supabase session from the web app in two ways: a base64 `oer_token` query
    param appended when the app opens a Torus page, and by reading the app's
-   Supabase auth cookies from the deployed origin
-   (`annotation-platform-seven.vercel.app`). A dashboard content script
-   (`dashboard.js`) also scans `localStorage` for the Supabase session and
-   forwards it to the background worker.
+   Supabase auth cookies from the build's target origin (`OERHUB_URL` — see
+   below). A dashboard content script (`dashboard.js`) also scans
+   `localStorage` for the Supabase session and forwards it to the background
+   worker.
 
 3. **Extension → web app (deep link).** From the injected review panel, an
    "Open Console" link points back at the app's `/review` route
    (`${OERHUB_URL}/review?document=...&review=...`), which lands on the one
-   prefix `proxy.ts` guards. `OERHUB_URL` is injected at extension build time.
+   prefix `proxy.ts` guards. `OERHUB_URL` — like the target Supabase project's
+   URL and anon key — is injected at extension build time and differs per
+   environment (dev/staging/production); see [extension.md](extension.md).
 
 See [extension.md](extension.md) for the full extension architecture, the
 build-time `OERHUB_URL` injection, and the domain-coupling caveats.
@@ -207,11 +218,12 @@ build-time `OERHUB_URL` injection, and the domain-coupling caveats.
 
 ## Known cross-cutting notes
 
-- **Domain coupling.** The production domain
-  (`annotation-platform-seven.vercel.app`) is referenced in the extension build
-  and background worker. If the app moves domains, update those together — see
-  [extension.md](extension.md). (Note: the repo's `CLAUDE.md` still mentions an
-  older `oerhub.vercel.app` origin — that is stale.)
+- **Per-environment config, not a single hardcoded domain.** The site URL and
+  Supabase URL/anon key for each of the three build environments
+  (dev/staging/production) live together in `extension/build.mjs`. If an
+  environment's domain or Supabase project changes, update that environment's
+  entry there (and the manifest's `host_permissions`/`content_scripts` if the
+  production host changes) — see [extension.md](extension.md).
 - **Type source.** The typed clients import `Database` from
   `@/types/database.types` (the Supabase-generated file);
   `lib/supabase/types.ts` now only re-exports that plus hand-written domain

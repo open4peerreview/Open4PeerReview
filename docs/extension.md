@@ -136,8 +136,11 @@ npm run build:ext:dev   # OERHUB_ENV=dev → localhost:3000 + local Supabase sta
 
 ## Packaging & publishing
 
-Distribution is via the **Chrome Web Store** (the extension has a published
-privacy policy referencing its Web Store listing and data declarations).
+The extension has **never been approved or published on the Chrome Web
+Store** — submission is postponed. Testers install the packaged zip unpacked
+(see "Installing & updating (testers)" below); `PRIVACY.md` is written to
+also cover a future public Chrome Web Store release, but that release hasn't
+happened yet.
 
 Packaging is scripted:
 
@@ -158,23 +161,30 @@ release as `dist.zip`. Pre-releases get the zip attached but don't touch the
 tagged commit. See [config-and-environment.md](config-and-environment.md) for
 the full branch → environment flow.
 
-To publish a new version:
+To publish a new version for testers:
 
 1. Bump `version` in `extension/manifest.json`.
 2. Tag and publish a GitHub Release — the release workflow builds and attaches
    `dist.zip` automatically (see above). Testers pick it up via the steps
    below; there's no separate manual zip/share step.
-3. If/when the extension is submitted to the Chrome Web Store, additionally
-   upload the zip in the Chrome Web Store Developer Dashboard, update the
-   store listing / data-privacy declarations if data collection changed, and
-   submit for review.
 
-> 📌 **Chrome Web Store account note.** Publishing requires access to the
-> project's Chrome Web Store **developer account** (the one that owns the
-> existing OER Review Console listing). This is a shared team credential, not a
-> personal account — coordinate with the project owner before submitting, and
-> keep the account/ownership details in the team's secret store rather than in
-> this repo.
+### If we submit to the Chrome Web Store later
+
+Not current practice — kept here so the steps exist when/if the team decides
+to submit:
+
+1. Upload the built zip in the Chrome Web Store Developer Dashboard.
+2. Write/update the store listing and data-privacy declarations to match
+   what the extension actually collects (see `PRIVACY.md`).
+3. Submit for review.
+
+> 📌 **Chrome Web Store account note.** Submitting requires a Chrome Web
+> Store **developer account** for the project — none exists yet, so this
+> would need to be created and owned as a shared team credential, not a
+> personal account. Decide and document ownership *before* the first
+> submission, since ownership of a published listing can't be casually moved
+> afterward; keep the account details in the team's secret store rather than
+> in this repo.
 
 ---
 

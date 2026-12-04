@@ -122,11 +122,12 @@ Data access
   hydrates client components in the browser.
 - **Vercel** hosts and serves the Next.js app. Deployment is push-based;
   `.vercel` and `.env*` are git-ignored and there is no `vercel.json` (default
-  settings). `next.config.ts` is empty. Per-branch/PR preview deploys get their
-  own generated Vercel URL (exact hostname pattern not pinned down here — see
-  the open questions in this doc set); `main` additionally auto-deploys to the
-  fixed staging URL `open4-peer-review-git-main-open4-peer-review.vercel.app`,
-  behind Vercel deployment protection.
+  settings). `next.config.ts` is empty. Preview hostnames follow Vercel's
+  standard patterns for this project: PR previews are
+  `open4-peer-review-<hash>-open4-peer-review.vercel.app`; branch aliases are
+  `open4-peer-review-git-<branch>-open4-peer-review.vercel.app` (`git-main` is
+  the fixed **staging** URL, which auto-deploys on every push to `main` and
+  sits behind Vercel deployment protection).
 - **Supabase** is the single source of truth for auth and data. The web app
   never uses a service-role key in the browser — everything runs through the
   **anon key + Row Level Security** (see [database.md](database.md)). Auth is

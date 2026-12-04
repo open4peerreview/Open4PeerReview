@@ -8,8 +8,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The OER Certification Hub is a peer review platform for Open Educational Resources (OER), built in partnership with CMU's Open Learning Initiative (OLI) and Maricopa Community Colleges. It replaces a slow, email-based review process with an automated "Certification Hub" using standardized rubrics and digital stamps.
 
-**Repository:** github.com/allimaeeee/Open4PeerReview
-**Production (Vercel):** https://annotation-platform-seven.vercel.app (the older `oerhub.vercel.app` URL is stale)
+**Repository:** github.com/open4peerreview/Open4PeerReview
+**Production (Vercel):** https://open4-peer-review.vercel.app — deploys from the `production` branch, promoted via a tagged GitHub Release.
+**Staging (Vercel):** https://open4-peer-review-git-main-open4-peer-review.vercel.app — auto-deploys from `main`; behind Vercel deployment protection, internal use only. See "Environments and releases" under Git Workflow for the full flow.
 **Status:** Active development. Core review workflows are built and functional — author/reviewer dashboards, the reviewer console, the review report (author feedback view), the OER submission flow, onboarding, and settings. Current focus: a new browser-extension-based review workflow for interactive OER (starting with OLI Torus) that can't be ingested and rendered directly into the platform, plus bringing that extension's visual design in line with the platform's design tokens.
 **Program:** METALS Capstone (7-month project, spring + summer 2026)
 **Process:** Lean development with iterative Build–Measure–Learn cycles across multiple MVP releases (Discover → Ideate → Release → Rediscover)
@@ -39,8 +40,9 @@ Package manager is npm. Node scripts live in `package.json`.
 - The `@` import alias resolves to the repo root (aliased in both `tsconfig.json` and `vitest.config.ts`).
 
 ### Browser extension (separate esbuild pipeline)
-- `npm run build:ext` — build the extension against the **production** OER Hub URL → `extension/dist/`.
-- `npm run build:ext:dev` — build against `localhost:3000` (`OERHUB_ENV=dev`).
+- `npm run build:ext` — build the extension against **production** → `extension/dist/`.
+- `npm run build:ext:dev` — build against **local** (`localhost:3000` + local Supabase stack, `OERHUB_ENV=dev`).
+- `npm run build:ext:staging` — build against **staging** (`OERHUB_ENV=staging`).
 - `npm run watch:ext` / `npm run watch:ext:dev` — rebuild on change.
 - `npm run package:ext` — production build + zip → `extension/dist.zip` (runs `extension/build.mjs` then `extension/package.mjs`).
 - Build script: `extension/build.mjs`. The target OER Hub URL is baked in at build time based on `OERHUB_ENV`, so pick the matching command for where the app is running.
@@ -245,10 +247,10 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 - Keep PRs readable in 10–20 minutes. Split anything bigger.
 
 ### Environments and releases
-- Decided at the Oct 7, 2026 team meeting: two environments, because the Supabase free plan allows two projects.
-  - **dev**: `main` auto-deploys here, and this is where QA happens.
-  - **prod**: deploys only from a tagged release (SemVer, e.g. `v1.4.0`), so prod runs exactly what QA tested.
-- **Setup status is not yet confirmed in this file.** Until the team confirms that a separate dev Supabase project and dev Vercel deployment exist, assume the hosted Supabase project in `.mcp.json` holds **real data**. Ask before running anything locally that writes to it, and never apply schema changes to it directly.
+- Three environments: **local** (Supabase CLI stack, Docker), **staging** ("O4PR Staging" Supabase project — `main` auto-deploys here, and this is where QA happens), **production** ("O4PR Production" Supabase project — deploys only from the `production` branch, so prod runs exactly what QA tested).
+- Flow: feature/fix branch → PR (CI + Vercel preview) → squash merge to `main` (deploys staging) → publishing a GitHub Release tagged `vX.Y.Z` fast-forwards the `production` branch to that commit (Vercel deploys it) and attaches the built extension zip to the release (`.github/workflows/release.yml`). Pre-release tags (e.g. `v1.0.0-rc.1`) skip the production promotion but still get the zip attached.
+- The extension has its own per-environment build mode matching these three environments (`npm run build:ext` = production, `build:ext:staging`, `build:ext:dev` = local) — see `docs/config-and-environment.md` and `docs/extension.md` for the full breakdown; don't duplicate it here.
+- Testers install/update the extension from the Releases zip rather than the Chrome Web Store (not yet published): https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/dist.zip — see `docs/extension.md` for the unpack/reload steps.
 
 ### Rules for AI agents (Claude Code, Cursor, etc.)
 - Never commit or push to `main`, force-push, or delete remote branches. Branch protection on `main` is meant to block these too.

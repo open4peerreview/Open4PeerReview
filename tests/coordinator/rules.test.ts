@@ -639,6 +639,8 @@ describe('notices (ST-13)', () => {
     expect(await n(other.approveReview('review-as-submitted'))).toEqual(['EMAIL_NOT_SENT'])
     expect(await n(other.registerSubmission('doc-invited', { authorEmail: 'patel@example.test', institutionId: 'college-a' }))).toEqual([])
     expect(await n(setup().api.approveReview('review-as-submitted'))).toEqual([])
+    expect(await n(setup({ emailFails: true }).as('ana').declineDocument('doc-invited', 'Conflict of interest: I know the author.'))).toEqual(['EMAIL_NOT_SENT'])
+    expect(await n(setup().as('ana').declineDocument('doc-invited', 'x'))).toEqual([])
   })
 })
 

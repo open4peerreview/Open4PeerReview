@@ -17,6 +17,7 @@
 } from './types';
 import { tokens } from '../../lib/design-system/token-values';
 import { stripSearchParam, isDeepLinkFresh, pickFallbackReview } from './deepLink';
+import { isAllowedPlatformOrigin } from './allowedHosts';
 import latoRegular from './fonts/Lato-Regular.woff2';
 import latoBold from './fonts/Lato-Bold.woff2';
 import newsreaderVariable from './fonts/Newsreader-Variable.woff2';
@@ -3432,18 +3433,6 @@ async function handleLogin() {
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
-
-// Allowed platform origins for the Console button destination and for guard use.
-// The *.vercel.app manifest permission is broad; this regex narrows it at runtime.
-const ALLOWED_CONSOLE_HOSTNAMES = ['annotation-platform-seven.vercel.app', 'localhost'];
-const PREVIEW_CONSOLE_RE = /^open4peerreview-[a-z0-9]+-allimaeeees-projects\.vercel\.app$/;
-
-function isAllowedPlatformOrigin(origin: string): boolean {
-  try {
-    const hostname = new URL(origin).hostname;
-    return ALLOWED_CONSOLE_HOSTNAMES.includes(hostname) || PREVIEW_CONSOLE_RE.test(hostname);
-  } catch { return false; }
-}
 
 // Decides whether this page load is part of a platform-initiated review session.
 // The extension must stay dormant on Torus pages the reviewer reached on their own

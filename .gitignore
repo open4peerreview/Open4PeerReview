@@ -53,7 +53,7 @@ next-env.d.ts
 
 .claude/
 
-extension/dist.zip
+extension/open4-peer-review-extension.zip
 extension/dist.crx
 extension/dist/
 

@@ -87,7 +87,7 @@ Full script set (`package.json`):
 | `npm run build:ext:dev` | Same, targeting **local** (`OERHUB_ENV=dev`) |
 | `npm run build:ext:staging` | Same, targeting **staging** (`OERHUB_ENV=staging`) |
 | `npm run watch:ext` / `watch:ext:dev` | Rebuild the extension on change (production / local) |
-| `npm run package:ext` | Build (production) + zip the extension to `extension/dist.zip` |
+| `npm run package:ext` | Build (production) + zip the extension to `extension/open4-peer-review-extension.zip` |
 
 ### Local Supabase setup
 

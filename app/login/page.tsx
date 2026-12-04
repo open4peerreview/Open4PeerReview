@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Card } from '@/components/ui/Card'
 import { Alert } from '@/components/ui/Alert'
+import { AUTH_LINK_ERROR_MESSAGES, dashboardForRoles, safeNextPath } from '@/lib/auth/redirects'
 
 export default function LoginPage() {
   return (
@@ -22,18 +23,24 @@ function LoginForm() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-
   const router = useRouter()
   const searchParams = useSearchParams()
   const supabase = createClient()
 
+  // /auth/confirm and /auth/callback bounce here with ?error=<code> when an
+  // email link is expired, already used or malformed.
+  const linkError = searchParams.get('error')
+  const [error, setError] = useState<string | null>(() =>
+    linkError && linkError in AUTH_LINK_ERROR_MESSAGES
+      ? AUTH_LINK_ERROR_MESSAGES[linkError as keyof typeof AUTH_LINK_ERROR_MESSAGES]
+      : null
+  )
+  const [message, setMessage] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
   // Only trust a same-origin relative path (e.g. from the extension's Console
   // link bouncing through /login) — never redirect to an absolute/external URL.
-  const rawNext = searchParams.get('next')
-  const next = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null
+  const next = safeNextPath(searchParams.get('next'))
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -52,12 +59,7 @@ function LoginForm() {
           .eq('id', data.user.id)
           .maybeSingle()
 
-        const roles: string[] = profileData?.roles ?? []
-        let destination = '/reviewer'
-        if (roles.includes('coordinator')) destination = '/coordinator'
-        else if (roles.includes('author')) destination = '/author'
-
-        router.push(next ?? destination)
+        router.push(next ?? dashboardForRoles(profileData?.roles ?? []))
         router.refresh()
       }
 
@@ -73,7 +75,7 @@ function LoginForm() {
       if (error) {
         setError(error.message.endsWith('.') ? error.message : error.message + '.')
       } else {
-        setMessage('Check your email to confirm your account.')
+        setMessage(`We sent a confirmation link to ${email}. Open it to activate your account.`)
       }
     }
 

@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { ResourceLink } from '@/components/ui/ResourceLink'
 import { Accordion } from '@/components/ui/Accordion'
 import { StatusBadge } from '@/components/ui/StatusBadge'
@@ -17,7 +18,7 @@ export interface RubricReview {
   status: 'unassigned' | 'assigned' | 'under-review' | 'review-submitted' | 'feedback-ready' | 'published'
 }
 
-export interface CoordinatorReviewCardProps {
+export interface CoordinatorReviewCardProps<R extends RubricReview = RubricReview> {
   id: string
   title: string
   platform: string
@@ -26,8 +27,20 @@ export interface CoordinatorReviewCardProps {
   ccLicense: string
   description?: string
   submittedAt: string
-  rubrics: RubricReview[]
+  rubrics: R[]
   publicReview?: boolean
+  /**
+   * Renders one rubric in the card body instead of the default stepper row.
+   * When set, the header's "Review report" link and the all-submitted banner are
+   * hidden: those actions belong to each review (coordinator dashboard R1).
+   */
+  renderRubric?: (rubric: R) => ReactNode
+  /** Rendered under the metadata, inside the open card. */
+  footer?: ReactNode
+  /** Start open (for example when the URL names this book). */
+  defaultOpen?: boolean
+  /** Called when the card is opened or closed. */
+  onToggle?: (open: boolean) => void
 }
 
 const PRIORITY_ORDER: RubricReview['status'][] = [
@@ -51,7 +64,7 @@ const STATUS_TO_STEP: Record<RubricReview['status'], number> = {
   'published':        6,
 }
 
-export function CoordinatorReviewCard({
+export function CoordinatorReviewCard<R extends RubricReview = RubricReview>({
   id,
   title,
   platform,
@@ -62,19 +75,24 @@ export function CoordinatorReviewCard({
   submittedAt,
   rubrics,
   publicReview,
-}: CoordinatorReviewCardProps) {
+  renderRubric,
+  footer,
+  defaultOpen,
+  onToggle,
+}: CoordinatorReviewCardProps<R>) {
   const distinctStatuses = PRIORITY_ORDER.filter(s => rubrics.some(r => r.status === s))
   const shownStatuses = distinctStatuses.slice(0, 3)
   const hiddenRubricCount = rubrics.filter(r => !shownStatuses.includes(r.status)).length
 
-  // All rubrics submitted, none yet approved — coordinator action required
-  const needsApproval = rubrics.length > 0 && rubrics.every(r => r.status === 'review-submitted')
+  // All rubrics submitted, none yet approved — coordinator action required.
+  // With renderRubric, each review carries its own actions, so the card shows none.
+  const needsApproval = !renderRubric && rubrics.length > 0 && rubrics.every(r => r.status === 'review-submitted')
 
   // Right slot: some work is visible, but not the full-approval state where the banner takes over
   const hasProgress = rubrics.some(r =>
     ['review-submitted', 'feedback-ready', 'published'].includes(r.status)
   )
-  const showRightSlot = hasProgress && !needsApproval
+  const showRightSlot = !renderRubric && hasProgress && !needsApproval
 
   const reviewHref = `/coordinator/review/${id}?from=coordinator`
 
@@ -102,6 +120,8 @@ export function CoordinatorReviewCard({
 
   return (
     <Accordion
+      defaultOpen={defaultOpen}
+      onToggle={onToggle}
       renderTrigger={(isOpen) => (
         <div>
 
@@ -152,7 +172,7 @@ export function CoordinatorReviewCard({
                     <rect x="2" y="4" width="12" height="10" rx="1" />
                     <path d="M2 8h12M6 2v4M10 2v4" />
                   </svg>
-                  Submitted: {new Date(submittedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  Submitted: {new Date(submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                 </span>
               </div>
 
@@ -193,23 +213,31 @@ export function CoordinatorReviewCard({
     >
 
       {/* Rubric rows */}
-      <div className="-mb-3">
-        {rubrics.map(rubric => (
-          <div
-            key={rubric.rubricId}
-            className="flex items-center justify-between gap-4 py-3 border-t border-[var(--color-border)]"
-          >
-            <span className="text-body-md text-text-primary font-medium">
-              {rubric.rubricTitle}
-            </span>
-            <StepIndicator
-              steps={steps}
-              currentStep={STATUS_TO_STEP[rubric.status]}
-              size="compact-labeled"
-            />
-          </div>
-        ))}
-      </div>
+      {renderRubric ? (
+        <div className="-mb-3 divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
+          {rubrics.map(rubric => (
+            <div key={rubric.rubricId}>{renderRubric(rubric)}</div>
+          ))}
+        </div>
+      ) : (
+        <div className="-mb-3">
+          {rubrics.map(rubric => (
+            <div
+              key={rubric.rubricId}
+              className="flex items-center justify-between gap-4 py-3 border-t border-[var(--color-border)] flex-wrap"
+            >
+              <span className="text-body-md text-text-primary font-medium">
+                {rubric.rubricTitle}
+              </span>
+              <StepIndicator
+                steps={steps}
+                currentStep={STATUS_TO_STEP[rubric.status]}
+                size="compact-labeled"
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Metadata + description */}
       <div className="border-t border-[var(--color-border)] mt-3 pt-3">
@@ -246,6 +274,12 @@ export function CoordinatorReviewCard({
           </p>
         )}
       </div>
+
+      {footer && (
+        <div className="border-t border-[var(--color-border)] mt-3 pt-3">
+          {footer}
+        </div>
+      )}
 
     </Accordion>
   )

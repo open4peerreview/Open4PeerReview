@@ -44,9 +44,9 @@ Package manager is npm. Node scripts live in `package.json`.
 - `npm run build:ext:dev` — build against **local** (`localhost:3000` + local Supabase stack, `OERHUB_ENV=dev`).
 - `npm run build:ext:staging` — build against **staging** (`OERHUB_ENV=staging`).
 - `npm run watch:ext` / `npm run watch:ext:dev` — rebuild on change.
-- `npm run package:ext` — production build + zip → `extension/dist.zip` (runs `extension/build.mjs` then `extension/package.mjs`).
+- `npm run package:ext` — production build + zip → `extension/open4-peer-review-extension.zip` (runs `extension/build.mjs` then `extension/package.mjs`).
 - Build script: `extension/build.mjs`. The target OER Hub URL is baked in at build time based on `OERHUB_ENV`, so pick the matching command for where the app is running.
-- `extension/dist/`, `extension/dist.zip`, and `extension/dist.crx` are all gitignored and never committed. Run `npm run build:ext` (or `build:ext:dev`) to generate `extension/dist/` before loading it unpacked, or `npm run package:ext` for a fresh zip — don't assume any of these exist in a fresh clone, and don't try to "update" one in git.
+- `extension/dist/`, `extension/open4-peer-review-extension.zip`, and `extension/dist.crx` are all gitignored and never committed. Run `npm run build:ext` (or `build:ext:dev`) to generate `extension/dist/` before loading it unpacked, or `npm run package:ext` for a fresh zip — don't assume any of these exist in a fresh clone, and don't try to "update" one in git.
 
 ### Environment variables
 Required for the app to run (Supabase + AI):
@@ -250,7 +250,7 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 - Three environments: **local** (Supabase CLI stack, Docker), **staging** ("O4PR Staging" Supabase project — `main` auto-deploys here, and this is where QA happens), **production** ("O4PR Production" Supabase project — deploys only from the `production` branch, so prod runs exactly what QA tested).
 - Flow: feature/fix branch → PR (CI + Vercel preview) → squash merge to `main` (deploys staging) → publishing a GitHub Release tagged `vX.Y.Z` fast-forwards the `production` branch to that commit (Vercel deploys it) and attaches the built extension zip to the release (`.github/workflows/release.yml`). Pre-release tags (e.g. `v1.0.0-rc.1`) skip the production promotion but still get the zip attached.
 - The extension has its own per-environment build mode matching these three environments (`npm run build:ext` = production, `build:ext:staging`, `build:ext:dev` = local) — see `docs/config-and-environment.md` and `docs/extension.md` for the full breakdown; don't duplicate it here.
-- Testers install/update the extension from the Releases zip rather than the Chrome Web Store (not yet published): https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/dist.zip — see `docs/extension.md` for the unpack/reload steps.
+- Testers install/update the extension from the Releases zip rather than the Chrome Web Store (not yet published): https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/open4-peer-review-extension.zip — see `docs/extension.md` for the unpack/reload steps.
 
 ### Rules for AI agents (Claude Code, Cursor, etc.)
 - Never commit or push to `main`, force-push, or delete remote branches. Branch protection on `main` is meant to block these too.

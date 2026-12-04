@@ -12,7 +12,7 @@ Source layout:
 extension/
   manifest.json          ← MV3 manifest
   build.mjs              ← esbuild build script (also injects per-env site/Supabase URL + key)
-  package.mjs            ← zips dist/ → dist.zip (uses `archiver`)
+  package.mjs            ← zips dist/ → open4-peer-review-extension.zip (uses `archiver`)
   extensioninstall.txt   ← dev load notes
   src/
     background.ts        ← MV3 service worker (auth, Supabase REST, screenshots)
@@ -145,28 +145,30 @@ happened yet.
 Packaging is scripted:
 
 ```bash
-npm run package:ext     # build.mjs + package.mjs → extension/dist.zip
+npm run package:ext     # build.mjs + package.mjs → extension/open4-peer-review-extension.zip
 ```
 
 `extension/package.mjs` uses `archiver` to zip the **contents** of
 `extension/dist/` (entries at the archive root, not nested under `dist/`) into
-`extension/dist.zip`. **Neither `extension/dist/` nor `dist.zip` is committed** —
-both are generated (`npm run build:ext` / `npm run package:ext`) and gitignored.
+`extension/open4-peer-review-extension.zip`. **Neither `extension/dist/` nor
+the zip is committed** — both are generated (`npm run build:ext` /
+`npm run package:ext`) and gitignored.
 
 Publishing a GitHub Release (tag `vMAJOR.MINOR.PATCH`, optionally with a
 pre-release suffix like `v1.0.0-rc.1`) runs `.github/workflows/release.yml`,
 which packages the extension (production build) and attaches the zip to the
-release as `dist.zip`. Pre-releases get the zip attached but don't touch the
-`production` branch; full releases also fast-forward `production` to the
-tagged commit. See [config-and-environment.md](config-and-environment.md) for
-the full branch → environment flow.
+release as `open4-peer-review-extension.zip`. Pre-releases get the zip
+attached but don't touch the `production` branch; full releases also
+fast-forward `production` to the tagged commit. See
+[config-and-environment.md](config-and-environment.md) for the full branch →
+environment flow.
 
 To publish a new version for testers:
 
 1. Bump `version` in `extension/manifest.json`.
 2. Tag and publish a GitHub Release — the release workflow builds and attaches
-   `dist.zip` automatically (see above). Testers pick it up via the steps
-   below; there's no separate manual zip/share step.
+   `open4-peer-review-extension.zip` automatically (see above). Testers pick
+   it up via the steps below; there's no separate manual zip/share step.
 
 ### If we submit to the Chrome Web Store later
 
@@ -194,8 +196,11 @@ Until the extension is published to the Chrome Web Store, testers load it as
 an unpacked extension, pointed at the production build:
 
 1. Download the latest zip:
-   https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/dist.zip
-2. Unzip it, replacing the old `dist` folder if you're updating.
+   https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/open4-peer-review-extension.zip
+2. Unzip it, replacing the old extracted folder if you're updating. Extracting
+   (on Windows, right-click → Extract All) creates a folder named
+   `open4-peer-review-extension` — that's the folder to load in
+   `chrome://extensions` and the one to replace when updating.
 3. In `chrome://extensions`, find "OER Review Console" and click **Reload**
    (first-time install: enable Developer mode → "Load unpacked" → select the
    unzipped folder instead).

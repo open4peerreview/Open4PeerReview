@@ -7,8 +7,15 @@ import type {
   Anchor,
 } from './types';
 
-const SUPABASE_URL = "https://nkcyjfuzmmkuavhmqyvu.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5rY3lqZnV6bW1rdWF2aG1xeXZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2ODMyNzksImV4cCI6MjA5MTI1OTI3OX0._KEfRSNTIehhl2biJnixwl3yjf_Y2zylWKsOhcBXLeU";
+// Injected at build time via esbuild `define` — see extension/build.mjs.
+// `npm run build:ext:dev` / `build:ext:staging` point these at the matching
+// environment; the default (unset OERHUB_ENV) is production.
+declare const __SUPABASE_URL__: string;
+declare const __SUPABASE_ANON_KEY__: string;
+declare const __OERHUB_URL__: string;
+const SUPABASE_URL = __SUPABASE_URL__;
+const SUPABASE_ANON_KEY = __SUPABASE_ANON_KEY__;
+const OERHUB_URL = __OERHUB_URL__;
 const SCREENSHOTS_BUCKET = 'screenshots';
 
 // ── Auto-login + deep-link capture: read params before any page redirect ──────
@@ -267,7 +274,12 @@ function getSenderOrigin(sender: chrome.runtime.MessageSender): string | null {
 // is set server-side by Next.js middleware. Pass the platform origin so this
 // is not tied to any hardcoded domain.
 
-const SUPABASE_REF = 'nkcyjfuzmmkuavhmqyvu';
+// Matches @supabase/supabase-js's own default storage-key derivation
+// (`sb-${hostname.split('.')[0]}-auth-token`) so this reads whatever cookie
+// name the Next.js app's Supabase client actually set for the active
+// environment — including the local stack, where the "ref" segment of the
+// hostname (127.0.0.1) is just `127`, not a real project ref.
+const SUPABASE_REF = new URL(SUPABASE_URL).hostname.split('.')[0];
 
 async function readSessionFromCookies(platformOrigin: string): Promise<StoredAuth | null> {
   try {
@@ -330,9 +342,9 @@ chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
     }
   } catch { /* fall through */ }
 
-  // Fallback: read from production platform cookies, preserving any existing platformUrl.
+  // Fallback: read from this build's platform cookies, preserving any existing platformUrl.
   const existingTabAuth = (await chrome.storage.local.get('auth') as { auth?: StoredAuth }).auth;
-  const cookieAuth = await readSessionFromCookies('https://annotation-platform-seven.vercel.app');
+  const cookieAuth = await readSessionFromCookies(OERHUB_URL);
   if (cookieAuth) {
     const stored = { ...cookieAuth, platformUrl: existingTabAuth?.platformUrl };
     await chrome.storage.local.set({ auth: stored });

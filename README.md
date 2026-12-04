@@ -5,14 +5,35 @@
 
 npm run dev
 
+Needs Supabase + Gemini env vars in `.env.local` first — see
+[docs/config-and-environment.md](docs/config-and-environment.md) for the full
+local setup, including the local Supabase CLI stack.
+
+
+**ENVIRONMENTS**
+
+Three environments: local (Supabase CLI stack), staging, and production. See
+[docs/config-and-environment.md](docs/config-and-environment.md) for the full
+breakdown.
+
+- Staging: https://open4-peer-review-git-main-open4-peer-review.vercel.app
+  (auto-deploys from `main`; behind Vercel deployment protection, internal use
+  only)
+- Production: https://open4-peer-review.vercel.app (deploys from the
+  `production` branch, promoted via a tagged GitHub Release)
+
 
 **BUILDING THE BROWSER EXTENSION**
+
+See [docs/extension.md](docs/extension.md) for the full guide, including the
+per-environment build commands (`build:ext`, `build:ext:staging`,
+`build:ext:dev`).
 
 To build and zip the extension for distribution:
 
 npm run package:ext
 
-This produces `extension/open4-peer-review-extension.zip`. It is not committed to the repo — it's regenerated fresh each time, so always run the command yourself rather than looking for a pre-built zip in git history. Share the resulting `extension/open4-peer-review-extension.zip` directly (e.g. via Slack) with anyone who needs to install it.
+This produces `extension/open4-peer-review-extension.zip`. It is not committed to the repo — it's regenerated fresh each time. Testers install/update from the published Release zip rather than a manually-shared file: https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/open4-peer-review-extension.zip
 
 For local development/testing without packaging:
 
@@ -22,92 +43,18 @@ Then load `extension/dist/` as an unpacked extension via `chrome://extensions` (
 
 
 
-**COMMIT TO GIT**
+**GIT WORKFLOW**
 
-git add .
-
-git commit -m ''
-
-git push origin main
+See [CLAUDE.md](CLAUDE.md#git-workflow) for the full process — nobody commits
+or pushes directly to `main`. Short version: a feature/fix branch opens a PR
+(CI + Vercel preview must pass) → squash merge to `main` (auto-deploys to
+staging) → publishing a GitHub Release tagged `vX.Y.Z` promotes that commit to
+the `production` branch (production deploy) and attaches the built extension
+zip to the release.
 
 
 **DIRECTORY**
-```markdown
-. 📂 Open4PeerReview
-├── 📄 AGENTS.md
-├── 📄 CLAUDE.md
-├── 📄 README.md
-└── 📂 app/
-│  └── 📂 auth/
-│    └── 📂 callback/
-│      ├── 📄 route.ts
-│  └── 📂 dashboard/
-│    └── 📂 components/
-│      ├── 📄 AuthorDashboard.tsx
-│      ├── 📄 AuthorDashboardClient.tsx
-│      ├── 📄 CoordinatorDashboard.tsx
-│      ├── 📄 ReviewerDashboard.tsx
-│      ├── 📄 RoleToggle.tsx
-│      ├── 📄 UploadDocumentForm.tsx
-│    └── 📂 feedback/
-│      └── 📂 [documentId]/
-│        ├── 📄 FeedbackView.tsx
-│        ├── 📄 page.tsx
-│    ├── 📄 page.tsx
-│    └── 📂 settings/
-│      ├── 📄 SettingsForm.tsx
-│      ├── 📄 page.tsx
-│  ├── 📄 favicon.ico
-│  ├── 📄 globals.css
-│  ├── 📄 layout.tsx
-│  └── 📂 login/
-│    ├── 📄 page.tsx
-│  └── 📂 onboard/
-│    ├── 📄 OnboardingForm.tsx
-│    ├── 📄 page.tsx
-│  ├── 📄 page.tsx
-│  └── 📂 review/
-│    └── 📂 components/
-│      ├── 📄 AnnotationPanel.tsx
-│      ├── 📄 PDFViewer.tsx
-│      ├── 📄 PDFViewerCanvas.tsx
-│      ├── 📄 ReviewerApp.tsx
-│      ├── 📄 ReviewerConsole.tsx
-│      ├── 📄 SubmitButton.tsx
-│    ├── 📄 page.tsx
-│  ├── 📄 page.tsx
-└── 📂 components/
-│  ├── 📄 Navbar.tsx
-│  ├── 📄 SaveStatusIndicator.tsx
-│  └── 📂 auth/
-│    ├── 📄 ProfileForm.tsx
-│    ├── 📄 SignupForm.tsx
-│  └── 📂 document/
-│  └── 📂 ui/
-├── 📄 eslint.config.mjs
-└── 📂 hooks/
-│  ├── 📄 useReviewAutoSave.ts
-└── 📂 lib/
-│  └── 📂 supabase/
-│    ├── 📄 client.ts
-│    ├── 📄 index.ts
-│    ├── 📄 queries.ts
-│    ├── 📄 server.ts
-│    ├── 📄 types.ts
-│    ├── 📄 useUser.ts
-├── 📄 next.config.ts
-├── 📄 package-lock.json
-├── 📄 package.json
-├── 📄 postcss.config.mjs
-├── 📄 proxy.ts
-└── 📂 public/
-│  ├── 📄 file.svg
-│  ├── 📄 globe.svg
-│  ├── 📄 next.svg
-│  ├── 📄 vercel.svg
-│  ├── 📄 window.svg
-├── 📄 tsconfig.json
-└── 📂 types/
-│  ├── 📄 database.types.ts
-│  └── 📄 index.ts
-```
+
+See the "Repository Layout & Code-Level Architecture" section of
+[CLAUDE.md](CLAUDE.md#repository-layout--code-level-architecture) for where
+things live.

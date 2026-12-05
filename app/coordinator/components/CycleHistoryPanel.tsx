@@ -7,10 +7,30 @@ function cx(...parts: (string | false | null | undefined)[]) {
 
 type Kind = 'submission' | 'assign' | 'reviewer' | 'contact' | 'decision' | 'end'
 
+/** The words for the submission fields the contract logs (SubmissionChanges and the mock's keys). */
+const FIELD_LABELS: Record<string, string> = {
+  title: 'the title',
+  authors: 'the authors',
+  subjectMatter: 'the subject area',
+  license: 'the license',
+  disclosure: 'the third-party disclosure',
+  thirdPartyDisclosure: 'the third-party disclosure',
+  sourceUrl: 'the link',
+  rubricIds: 'the rubrics',
+}
+
 const EVENTS: Record<EventType, { kind: Kind; text: (e: CycleEvent) => string }> = {
   submission_received:  { kind: 'submission', text: () => 'submitted the book' },
   author_set:           { kind: 'submission', text: e => `set the author${e.change?.to ? ` to ${e.change.to}` : ''}` },
-  submission_edited:    { kind: 'submission', text: e => `changed ${e.change?.field ?? 'the submission'}` },
+  submission_edited:    { kind: 'submission', text: e => {
+    const c = e.change
+    if (!c) return 'changed the submission'
+    const field = FIELD_LABELS[c.field] ?? c.field
+    if (c.from && c.to) return `changed ${field} from “${c.from}” to “${c.to}”`
+    if (c.to) return `set ${field} to “${c.to}”`
+    if (c.from) return `cleared ${field} (was “${c.from}”)`
+    return `changed ${field}`
+  } },
   submission_accepted:  { kind: 'decision',   text: () => 'accepted the submission' },
   availability_asked:   { kind: 'contact',    text: e => `asked ${e.reviewerName ?? 'reviewers'} about availability` },
   reviewer_assigned:    { kind: 'assign',     text: e => `assigned ${e.reviewerName ?? 'a reviewer'}` },

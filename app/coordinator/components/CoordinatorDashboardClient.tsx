@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useState, useTransition } from 'react'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import type { ApiError, Book, CycleEvent, Dashboard, Notice, Result, Tab } from '@/lib/coordinator/types'
+import { useRouter } from 'next/navigation'
+import type { ApiError, Book, CycleEvent, Dashboard, Notice, Result, SubmissionChanges, Tab } from '@/lib/coordinator/types'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
 import { DashboardSidebar } from '@/components/patterns/DashboardSidebar'
 import { TabBar } from '@/components/ui/TabBar'
@@ -17,8 +18,10 @@ import { AttentionBadge, ATTENTION_ORDER } from '@/components/ui/AttentionBadge'
 import { CoordinatorReviewCard } from './CoordinatorReviewCard'
 import { RubricAssignments } from './RubricAssignments'
 import { CycleHistoryPanel } from './CycleHistoryPanel'
-import { formatDate } from './coordinatorFormat'
-import { loadHistory } from '../contract-actions'
+import { BookActionBar, type BookAction } from './BookActionBar'
+import { EditSubmissionDialog } from './EditSubmissionDialog'
+import { pageLabel } from './coordinatorFormat'
+import { acceptSubmission, loadHistory, updateSubmission } from '../contract-actions'
 
 type SidebarItem = 'review-management' | 'members'
 
@@ -41,10 +44,20 @@ const ERROR_TITLES: Record<ApiError['code'], string> = {
   NOT_IMPLEMENTED: 'The coordinator dashboard is not available yet',
 }
 
+/** Book actions wired so far. Part 4 adds `close`, Part 6 adds `remind_author`. */
+const BOOK_ACTIONS: BookAction[] = ['edit', 'accept']
+
 interface HistoryState {
   events: CycleEvent[] | null
   loading: boolean
   error: string | null
+}
+
+/** What the last write on a book came back with. Shown in the card's footer. */
+interface Feedback {
+  error: ApiError | null
+  notices: Notice[]
+  success: string | null
 }
 
 interface CoordinatorDashboardClientProps {
@@ -96,6 +109,31 @@ function matches(book: Book, query: string) {
   return haystack.some(s => s.toLowerCase().includes(q))
 }
 
+/** The pages a submission covers (ST-2): every link, main link first. */
+function BookPages({ book }: { book: Book }) {
+  if (book.pages.length === 0) {
+    return (
+      <p className="text-body-sm text-text-muted">
+        Pages: {book.fileType === 'pdf' ? 'the whole PDF' : 'the whole book'} (pages cannot be chosen for this format).
+      </p>
+    )
+  }
+  return (
+    <details className="text-body-sm">
+      <summary className="cursor-pointer text-text-secondary hover:text-text-primary">
+        {book.pages.length} page{book.pages.length > 1 ? 's' : ''}
+      </summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-text-secondary">
+        {book.pages.map(p => (
+          <li key={p.url}>
+            <a href={p.url} target="_blank" rel="noreferrer" className="hover:text-text-primary hover:underline">{pageLabel(p)}</a>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
 export function CoordinatorDashboardClient({
   dashboard,
   notices,
@@ -105,12 +143,16 @@ export function CoordinatorDashboardClient({
   initialHistory,
   membersTable,
 }: CoordinatorDashboardClientProps) {
+  const router = useRouter()
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
   const [activeSidebarItem, setActiveSidebarItem] = useState<SidebarItem>('review-management')
   const [search, setSearch] = useState('')
   const [needsMe, setNeedsMe] = useState(false)
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId)
   const [history, setHistory] = useState<HistoryState>(() => historyFromResult(initialHistory))
+  const [busy, setBusy] = useState<Record<string, BookAction | undefined>>({})
+  const [feedback, setFeedback] = useState<Record<string, Feedback | undefined>>({})
+  const [editing, setEditing] = useState<Book | null>(null)
   const [, startTransition] = useTransition()
 
   const books = dashboard?.books ?? []
@@ -135,6 +177,15 @@ export function CoordinatorDashboardClient({
     syncUrl(tab, openBookId)
   }
 
+  const fetchHistory = useCallback((bookId: string) => {
+    setHistory({ events: null, loading: true, error: null })
+    startTransition(async () => {
+      const result = await loadHistory(bookId)
+      // Ignore a late answer for a card that is no longer the open one.
+      setHistory(prev => (prev.loading ? historyFromResult(result) : prev))
+    })
+  }, [])
+
   const handleToggle = useCallback((book: Book, open: boolean) => {
     if (!open) {
       if (openBookId === book.id) {
@@ -145,14 +196,46 @@ export function CoordinatorDashboardClient({
       return
     }
     setOpenBookId(book.id)
-    setHistory({ events: null, loading: true, error: null })
     syncUrl(activeTab, book.id)
-    startTransition(async () => {
-      const result = await loadHistory(book.id)
-      // Ignore a late answer for a card that is no longer the open one.
-      setHistory(prev => (prev.loading ? historyFromResult(result) : prev))
-    })
-  }, [activeTab, openBookId])
+    fetchHistory(book.id)
+  }, [activeTab, openBookId, fetchHistory])
+
+  /** Records a write's outcome on its card and refreshes what it changed. */
+  const settle = useCallback((book: Book, result: Result<Book>, success: string) => {
+    setFeedback(f => ({
+      ...f,
+      [book.id]: result.ok
+        ? { error: null, notices: result.notices, success }
+        : { error: result.error, notices: [], success: null },
+    }))
+    if (result.ok) {
+      router.refresh()
+      if (openBookId === book.id) fetchHistory(book.id)
+    }
+    return result
+  }, [router, openBookId, fetchHistory])
+
+  const handleBookAction = useCallback(async (action: BookAction, book: Book) => {
+    if (action === 'edit') {
+      setEditing(book)
+      return
+    }
+    if (action === 'accept') {
+      setBusy(b => ({ ...b, [book.id]: 'accept' }))
+      try {
+        settle(book, await acceptSubmission(book.id), 'Submission accepted. Reviewers can be assigned now.')
+      } finally {
+        setBusy(b => ({ ...b, [book.id]: undefined }))
+      }
+    }
+  }, [settle])
+
+  const saveEdit = useCallback(async (changes: SubmissionChanges) => {
+    if (!editing) throw new Error('No book is being edited')
+    const result = await updateSubmission(editing.id, changes)
+    if (result.ok) settle(editing, result, 'Details saved.')
+    return result
+  }, [editing, settle])
 
   const sidebar = (
     <DashboardSidebar
@@ -186,6 +269,34 @@ export function CoordinatorDashboardClient({
       <p className="text-body-md text-text-secondary mt-1">{subtitle}</p>
     </div>
   )
+
+  const footerFor = (book: Book) => {
+    const fb = feedback[book.id]
+    return (
+      <div className="flex flex-col gap-3">
+        <BookPages book={book} />
+        {fb?.error && (
+          <Banner
+            tone="error"
+            title={ERROR_TITLES[fb.error.code]}
+            onDismiss={() => setFeedback(f => ({ ...f, [book.id]: undefined }))}
+          >
+            {fb.error.message}{fb.error.code === 'CONFLICT' && ' Reload to see the current state.'}
+          </Banner>
+        )}
+        {fb?.success && (
+          <Banner tone="success" onDismiss={() => setFeedback(f => ({ ...f, [book.id]: undefined }))}>{fb.success}</Banner>
+        )}
+        {fb?.notices.map(n => <Banner key={n.code + n.message} tone="warning">{n.message}</Banner>)}
+        <BookActionBar
+          book={book}
+          available={BOOK_ACTIONS}
+          busyAction={busy[book.id] ?? null}
+          onAction={handleBookAction}
+        />
+      </div>
+    )
+  }
 
   return (
     <DashboardShell sidebar={sidebar} rightPanel={rightPanel}>
@@ -264,41 +375,34 @@ export function CoordinatorDashboardClient({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {shown.map(book => {
-                      const closed = book.tabs.includes('closed')
-                      return (
-                        <div key={book.id}>
-                          {book.attention.length > 0 && (
-                            <div className="mb-1.5 flex flex-wrap gap-1.5 px-1">
-                              {ATTENTION_ORDER.filter(r => book.attention.includes(r)).map(r => (
-                                <AttentionBadge key={r} reason={r} />
-                              ))}
-                            </div>
+                    {shown.map(book => (
+                      <div key={book.id}>
+                        {book.attention.length > 0 && (
+                          <div className="mb-1.5 flex flex-wrap gap-1.5 px-1">
+                            {ATTENTION_ORDER.filter(r => book.attention.includes(r)).map(r => (
+                              <AttentionBadge key={r} reason={r} />
+                            ))}
+                          </div>
+                        )}
+                        <CoordinatorReviewCard
+                          {...book}
+                          defaultOpen={book.id === openBookId}
+                          onToggle={open => handleToggle(book, open)}
+                          renderRubric={rubric => (
+                            <RubricAssignments
+                              rubric={rubric}
+                              managingInstitution={dashboard.institution}
+                              bookPages={book.pages}
+                              // Reviewer rows stay read only until Part 3 (assign), Part 4
+                              // (follow up) and Part 5 (screening) add their handlers.
+                              readOnly
+                              canAssign={false}
+                            />
                           )}
-                          <CoordinatorReviewCard
-                            {...book}
-                            defaultOpen={book.id === openBookId}
-                            onToggle={open => handleToggle(book, open)}
-                            renderRubric={rubric => (
-                              <RubricAssignments
-                                rubric={rubric}
-                                managingInstitution={dashboard.institution}
-                                bookPages={book.pages}
-                                // Part 1 reads only: Accept (Part 2), Assign (Part 3), follow-up
-                                // and close (Part 4) and screening (Part 5) add the actions.
-                                readOnly
-                                canAssign={false}
-                              />
-                            )}
-                            footer={closed && book.closedAt ? (
-                              <p className="text-body-sm text-text-muted">
-                                Closed {formatDate(book.closedAt)}. Readable, no further actions.
-                              </p>
-                            ) : undefined}
-                          />
-                        </div>
-                      )
-                    })}
+                          footer={footerFor(book)}
+                        />
+                      </div>
+                    ))}
                   </div>
                 )}
               </>
@@ -314,6 +418,17 @@ export function CoordinatorDashboardClient({
         )}
 
       </div>
+
+      {dashboard && editing && (
+        <EditSubmissionDialog
+          key={editing.id}
+          open
+          book={editing}
+          rubrics={dashboard.rubrics}
+          onClose={() => setEditing(null)}
+          onSave={saveEdit}
+        />
+      )}
     </DashboardShell>
   )
 }

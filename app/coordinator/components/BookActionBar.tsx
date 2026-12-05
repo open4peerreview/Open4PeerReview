@@ -11,6 +11,8 @@ export interface BookActionBarProps {
   book: Book
   onAction?: (action: BookAction, book: Book) => void
   busyAction?: BookAction | null
+  /** Which actions to offer. Default: all. Parts of #39 wire them one at a time. */
+  available?: BookAction[]
 }
 
 /**
@@ -18,9 +20,9 @@ export interface BookActionBarProps {
  * edit it, remind an author who has not joined, close the cycle, or show that
  * it is closed. One place for book actions instead of buttons spread across the card.
  */
-export function BookActionBar({ book, onAction, busyAction = null }: BookActionBarProps) {
+export function BookActionBar({ book, onAction, busyAction = null, available }: BookActionBarProps) {
   const act = (a: BookAction) => () => onAction?.(a, book)
-  const btn = (a: BookAction, label: string, variant: 'primary' | 'secondary' | 'text') => (
+  const btn = (a: BookAction, label: string, variant: 'primary' | 'secondary' | 'text') => (available && !available.includes(a)) ? null : (
     <Button
       size="sm"
       variant={variant}

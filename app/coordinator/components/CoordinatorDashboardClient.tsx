@@ -59,8 +59,8 @@ const ERROR_TITLES: Record<ApiError['code'], string> = {
 /** Book actions wired so far. Part 6 adds `remind_author`. */
 const BOOK_ACTIONS: BookAction[] = ['edit', 'accept', 'close']
 
-/** Reviewer-row actions wired so far. Part 5 adds `review`. */
-const ROW_ACTIONS: AssignmentAction[] = ['check_in', 'remind', 'change_date', 'reassign', 'remove']
+/** Every reviewer-row action is wired (Parts 3 to 5). */
+const ROW_ACTIONS: AssignmentAction[] = ['review', 'check_in', 'remind', 'change_date', 'reassign', 'remove']
 
 /** The Assign dialog, open for one rubric of one book; with `reassigning`, it hands that work over. */
 interface AssignState {
@@ -136,6 +136,20 @@ function syncUrl(tab: Tab, bookId: string | null) {
   if (bookId) url.searchParams.set('book', bookId)
   else url.searchParams.delete('book')
   window.history.replaceState(null, '', url)
+}
+
+/**
+ * ST-11: the screening page for one review, under this dashboard's own path
+ * (/coordinator or the dev preview), with the tab to come back to.
+ */
+function reviewHref(book: Book, a: Assignment, reviewId: string, tab: Tab) {
+  const here = new URL(window.location.href)
+  // The assignment id too: a returned review loses its reviewId, and the page
+  // still has to show what happened after the decision or on a reload.
+  const params = new URLSearchParams({ review: reviewId, assignment: a.assignmentId, tab })
+  const college = here.searchParams.get('college')
+  if (college) params.set('college', college)
+  return `${here.pathname.replace(/\/$/, '')}/review/${book.id}?${params}`
 }
 
 function matches(book: Book, query: string) {
@@ -403,6 +417,9 @@ export function CoordinatorDashboardClient({
     if (!rubric) return
     const origin = typeof window === 'undefined' ? '' : window.location.origin
     switch (action) {
+      case 'review':
+        if (assignment.reviewId) router.push(reviewHref(book, assignment, assignment.reviewId, activeTab))
+        return
       case 'check_in':
         return showDraft(book, checkInDraft({ origin }, book, rubric, assignment), { kind: 'check_in_sent', assignmentId: assignment.assignmentId })
       case 'remind':
@@ -424,7 +441,7 @@ export function CoordinatorDashboardClient({
       default:
         return
     }
-  }, [settle, showDraft, openAssign])
+  }, [settle, showDraft, openAssign, router, activeTab])
 
   const saveDueDate = useCallback(async (dueAt: IsoDay | null) => {
     if (!dueDate) throw new Error('No assignment is being edited')

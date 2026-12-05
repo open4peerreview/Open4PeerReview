@@ -4,6 +4,11 @@ import { useRouter } from 'next/navigation'
 import { CoordinatorDecisionBar, type CoordinatorApproval } from '@/components/ui/CoordinatorDecisionBar'
 import { approveReview, returnReviewToReviewer } from '@/app/coordinator/actions'
 
+/**
+ * The decision bar of the page before the contract, deciding through actions.ts
+ * (Supabase). Shown only while the contract answers NOT_IMPLEMENTED; see page.tsx.
+ * Part 5's ReviewDecisionClient replaces it on the contract.
+ */
 interface Props {
   reviewId: string
   approval: CoordinatorApproval

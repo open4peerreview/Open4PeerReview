@@ -9,8 +9,8 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, MyAssignment, RegisterInput, Result, ReviewerCandidate,
-  ReviewerQuery, SubmissionChanges,
+  AssignInput, Book, ContactLog, CycleEvent, HomeReviewerWork, Id, InstitutionReviewer, IsoDay, MyAssignment,
+  RegisterInput, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges, TrainingInput,
 } from '@/lib/coordinator/types'
 
 function refreshed<T>(result: Result<T>): Result<T> {
@@ -98,6 +98,18 @@ export async function returnReview(reviewId: Id, note: string): Promise<Result<B
 /** Parts 3, 4, 6 (ST-5, ST-10, ST-1): record that an email draft was shown. Once per draft. */
 export async function logContact(input: ContactLog): Promise<Result<null>> {
   return refreshed(await getCoordinatorApi().logContact(input))
+}
+
+// ── Members (Part 8, #42, ST-16, ST-18) ──────────────────────────────────
+
+/** Work this college's reviewers do for other colleges. Read when the Members page opens. */
+export async function loadHomeReviewerWork(institutionId?: Id): Promise<Result<HomeReviewerWork[]>> {
+  return getCoordinatorApi().listHomeReviewerWork(institutionId)
+}
+
+/** A training date, today or earlier, or null to clear it. Display only; never blocks an assignment. */
+export async function recordTraining(input: TrainingInput): Promise<Result<InstitutionReviewer>> {
+  return refreshed(await getCoordinatorApi().recordTraining(input))
 }
 
 // ── Reviewer (Part 7, #41, ST-7) ─────────────────────────────────────────

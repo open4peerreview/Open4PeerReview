@@ -725,7 +725,9 @@ export function CoordinatorDashboardClient({
 
         {activeSidebarItem === 'members' && (
           <>
-            {header('Members', 'View everyone in your organization and their reviewer expertise.')}
+            {header('Members', dashboard
+              ? `${dashboard.institution.name}’s reviewers, their training, and the work they do for other colleges.`
+              : 'View everyone in your organization and their reviewer expertise.')}
             {membersTable}
           </>
         )}

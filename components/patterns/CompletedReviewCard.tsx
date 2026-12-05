@@ -34,9 +34,10 @@ export function CompletedReviewCard({
 }: CompletedReviewCardProps) {
   const [isOpen, setIsOpen] = useState(false)
 
-  const formattedDate = new Date(completedAt).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
+  // Empty when the date is not known: the line is then left out.
+  const formattedDate = completedAt
+    ? new Date(completedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null
 
   return (
     <div className={cx(
@@ -90,13 +91,15 @@ export function CompletedReviewCard({
               {authorName}
             </span>
             <ResourceLink documentId={id} label={platform} />
-            <span className="flex items-center gap-1">
-              <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="4" width="12" height="10" rx="1" />
-                <path d="M2 8h12M6 2v4M10 2v4" />
-              </svg>
-              Completed: {formattedDate}
-            </span>
+            {formattedDate && (
+              <span className="flex items-center gap-1">
+                <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="4" width="12" height="10" rx="1" />
+                  <path d="M2 8h12M6 2v4M10 2v4" />
+                </svg>
+                Completed: {formattedDate}
+              </span>
+            )}
           </div>
 
           {/* Row 4: rubric tags */}

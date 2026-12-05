@@ -20,6 +20,37 @@ export interface RubricProgress {
   // there is no single "the" review for a document once more than one rubric is assigned.
   reviewId: string | null
   status: string | null
+  // ST-7 (#41), all optional: the coordinator's assignment of this rubric.
+  /** null = the whole book; undefined = not known, nothing shown. */
+  pages?: { url: string; title: string | null }[] | null
+  /** A calendar day; null = no due date; undefined = not known. */
+  dueAt?: string | null
+  /** The coordinator's note when the review was sent back. */
+  returnNote?: string | null
+  /** False once the review is submitted, released, or the work ended: the console can no longer save. */
+  canEdit?: boolean
+}
+
+function pageLabel(p: { url: string; title: string | null }) {
+  return p.title ?? p.url.replace(/^https?:\/\//, '')
+}
+
+function formatDay(day: string) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+/** "Whole book · due Dec 11, 2026", or nothing when the rubric came without those fields. */
+function assignmentLine(r: RubricProgress) {
+  const parts: string[] = []
+  if (r.pages !== undefined) parts.push(r.pages === null ? 'Whole book' : r.pages.length === 1 ? pageLabel(r.pages[0]) : `${r.pages.length} pages`)
+  if (r.dueAt !== undefined) parts.push(r.dueAt ? `due ${formatDay(r.dueAt)}` : 'no due date')
+  return parts.join(' · ')
+}
+
+const LOCKED_LABELS: Record<string, string> = {
+  submitted: 'Submitted',
+  released: 'Released',
+  returned: 'Returned',
 }
 
 export interface ReviewerCardProps {
@@ -77,16 +108,22 @@ export function ReviewerCard({
 
   // CTA label reflects the active rubric tab: opened on the server (in_progress) or has ratings.
   const activeStarted = activeRubric ? pct(activeRubric) > 0 || activeRubric.status === 'in_progress' : false
-  // Badge matches the filter pill: in-progress only once at least one criterion is rated across any rubric.
-  const anyRated = rubrics.some(r => pct(r) > 0)
+  // Badge matches the filter pill: in-progress only once at least one criterion is rated across any rubric,
+  // or the coordinator's assignment says the work was started or sent back.
+  const anyRated = rubrics.some(r => pct(r) > 0 || r.status === 'in_progress' || r.status === 'returned')
   const cardStatus: 'not-started' | 'in-progress' =
     (anyRated || hasGeneralComment) ? 'in-progress' : 'not-started'
 
-  const ctaLabel = cardStatus === 'in-progress' ? 'Continue review' : 'Start review'
+  // ST-7: a rubric the console can no longer save (submitted, released, or the work ended).
+  const locked = activeRubric?.canEdit === false
+  const ctaLabel = locked
+    ? (LOCKED_LABELS[activeRubric?.status ?? ''] ?? 'Closed')
+    : cardStatus === 'in-progress' ? 'Continue review' : 'Start review'
 
-  const formattedDate = new Date(claimedAt).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
+  // Empty when the date is not known: the line is then left out.
+  const formattedDate = claimedAt
+    ? new Date(claimedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null
 
   function copyAccessCode() {
     if (!courseAccessCode) return
@@ -135,13 +172,15 @@ export function ReviewerCard({
           {authorName}
         </span>
         <ResourceLink documentId={id} label={platform} />
-        <span className="flex items-center gap-1">
-          <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="2" y="4" width="12" height="10" rx="1" />
-            <path d="M2 8h12M6 2v4M10 2v4" />
-          </svg>
-          Submitted: {formattedDate}
-        </span>
+        {formattedDate && (
+          <span className="flex items-center gap-1">
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="4" width="12" height="10" rx="1" />
+              <path d="M2 8h12M6 2v4M10 2v4" />
+            </svg>
+            Submitted: {formattedDate}
+          </span>
+        )}
       </div>
 
       {/* Row 4: rubric tags */}
@@ -150,7 +189,14 @@ export function ReviewerCard({
     </div>
   )
 
-  const ctaButton = isTorus ? (
+  const ctaButton = locked ? (
+    <span
+      aria-disabled="true"
+      className="inline-flex items-center justify-center gap-2 rounded-md border border-border bg-surface-container px-3 py-1.5 text-label-md font-semibold text-text-muted"
+    >
+      {ctaLabel}
+    </span>
+  ) : isTorus ? (
     <button
       type="button"
       onClick={() => setShowTorusModal(true)}
@@ -185,13 +231,28 @@ export function ReviewerCard({
                   isActive ? 'bg-primary/5' : 'hover:bg-surface-elevated',
                 ].join(' ')}
               >
-                <span className={[
-                  'text-body-md font-medium shrink-0',
-                  isActive ? 'text-primary' : 'text-text-primary',
-                ].join(' ')}>
-                  {rubric.rubricTitle}
+                <span className="min-w-0">
+                  <span className={[
+                    'block text-body-md font-medium',
+                    isActive ? 'text-primary' : 'text-text-primary',
+                  ].join(' ')}>
+                    {rubric.rubricTitle}
+                  </span>
+                  {assignmentLine(rubric) && (
+                    <span className="block text-label-sm text-text-secondary">{assignmentLine(rubric)}</span>
+                  )}
                 </span>
                 <div className="flex items-center gap-2 shrink-0">
+                  {rubric.status === 'returned' && (
+                    <span className="inline-flex items-center text-label-sm font-label font-semibold uppercase tracking-wide text-error">
+                      Returned
+                    </span>
+                  )}
+                  {rubric.status === 'released' && (
+                    <span className="inline-flex items-center text-label-sm font-label font-semibold uppercase tracking-wide text-success">
+                      Released
+                    </span>
+                  )}
                   {rubric.status === 'submitted' && (
                     <span className="inline-flex items-center gap-1 text-label-sm font-label font-semibold uppercase tracking-wide text-success">
                       <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
@@ -215,6 +276,13 @@ export function ReviewerCard({
             )
           })}
         </div>
+
+        {/* ST-7: the coordinator's note on a returned review, for the selected rubric */}
+        {activeRubric?.returnNote && (
+          <p className="mt-3 rounded-sm border-l-2 border-error bg-error-container/60 px-3 py-2 text-body-sm text-on-error-container">
+            <span className="font-semibold">Sent back by the coordinator:</span> {activeRubric.returnNote} Edit the review and submit it again.
+          </p>
+        )}
 
         {/* Section 2 — Metadata + description */}
         <div className="border-t border-border mt-3 pt-3">

@@ -8,6 +8,9 @@ import { Input } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import { RubricTagList } from '@/components/ui/RubricTagList'
 
+/** A page of the book, when the coordinator assigned only some. */
+export interface AssignedPage { url: string; title: string | null }
+
 export interface TaskPoolCardProps {
   id: string
   title: string
@@ -16,11 +19,33 @@ export interface TaskPoolCardProps {
   discipline: string
   ccLicense: string
   description: string
+  /** Empty when unknown: the date line is then left out. */
   submittedAt: string
   publicReview?: boolean
-  rubrics: { rubricId: string; rubricTitle: string }[]
+  /** With `pages` (null = the whole book) and `dueAt`, each rubric shows the reviewer's part (ST-7). */
+  rubrics: { rubricId: string; rubricTitle: string; pages?: AssignedPage[] | null; dueAt?: string | null }[]
+  /** The college that assigned this work, when it is not simply "the pool". */
+  managingInstitution?: string
+  /** True while Accept or Decline is running: both buttons are disabled. */
+  pending?: boolean
   onAccept?: (id: string) => void
   onDecline?: (id: string, declineNote: string) => void
+}
+
+function pageLabel(p: AssignedPage) {
+  return p.title ?? p.url.replace(/^https?:\/\//, '')
+}
+
+function formatDay(day: string) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+/** "Whole book · due Dec 11, 2026", or nothing when the card was not given those fields. */
+function assignmentLine(r: TaskPoolCardProps['rubrics'][number]) {
+  const parts: string[] = []
+  if (r.pages !== undefined) parts.push(r.pages === null ? 'Whole book' : r.pages.length === 1 ? pageLabel(r.pages[0]) : `${r.pages.length} pages: ${r.pages.map(pageLabel).join(', ')}`)
+  if (r.dueAt !== undefined) parts.push(r.dueAt ? `due ${formatDay(r.dueAt)}` : 'no due date')
+  return parts.join(' · ')
 }
 
 const DECLINE_REASONS: { value: string; label: string; publicOnly?: boolean }[] = [
@@ -44,6 +69,8 @@ export function TaskPoolCard({
   submittedAt,
   publicReview = false,
   rubrics,
+  managingInstitution,
+  pending = false,
   onAccept,
   onDecline,
 }: TaskPoolCardProps) {
@@ -54,9 +81,10 @@ export function TaskPoolCard({
   // Only surface the "public submissions" reason when the document is open to public review.
   const declineReasons = DECLINE_REASONS.filter(r => !r.publicOnly || publicReview)
 
-  const formattedDate = new Date(submittedAt).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
+  const formattedDate = submittedAt
+    ? new Date(submittedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null
+  const assignmentLines = rubrics.map(r => ({ r, line: assignmentLine(r) })).filter(x => x.line)
 
   const trigger = (
     <div className="flex items-start w-full">
@@ -99,13 +127,16 @@ export function TaskPoolCard({
             {authorName}
           </span>
           <ResourceLink documentId={id} label={platform} />
-          <span className="flex items-center gap-1">
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="4" width="12" height="10" rx="1" />
-              <path d="M2 8h12M6 2v4M10 2v4" />
-            </svg>
-            Submitted: {formattedDate}
-          </span>
+          {formattedDate && (
+            <span className="flex items-center gap-1">
+              <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 shrink-0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="4" width="12" height="10" rx="1" />
+                <path d="M2 8h12M6 2v4M10 2v4" />
+              </svg>
+              Submitted: {formattedDate}
+            </span>
+          )}
+          {managingInstitution && <span>Assigned by {managingInstitution}</span>}
         </div>
 
         {/* Row 4: rubric tags */}
@@ -143,19 +174,33 @@ export function TaskPoolCard({
 
         </div>
 
-        <p className="mt-3 text-body-sm text-text-secondary">
-          {description}
-        </p>
+        {description && (
+          <p className="mt-3 text-body-sm text-text-secondary">
+            {description}
+          </p>
+        )}
+
+        {/* ST-7: exactly what is asked of this reviewer, per rubric */}
+        {assignmentLines.length > 0 && (
+          <dl className="mt-3 grid gap-1 text-body-sm">
+            {assignmentLines.map(({ r, line }) => (
+              <div key={r.rubricId} className="flex flex-wrap gap-x-2">
+                <dt className="font-semibold text-text-primary">{r.rubricTitle}</dt>
+                <dd className="text-text-secondary">{line}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </div>
 
       {/* Section 2 — Accept / Decline actions */}
       <div className="border-t border-[var(--color-border)] mt-4 pt-4">
         {!declineMode ? (
           <div className="flex items-center gap-3">
-            <Button variant="primary" size="sm" onClick={() => onAccept?.(id)}>
+            <Button variant="primary" size="sm" onClick={() => onAccept?.(id)} disabled={pending}>
               Accept
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setDeclineMode(true)}>
+            <Button variant="secondary" size="sm" onClick={() => setDeclineMode(true)} disabled={pending}>
               Decline
             </Button>
           </div>
@@ -195,7 +240,8 @@ export function TaskPoolCard({
                   onDecline?.(id, finalNote)
                   setDeclineMode(false)
                 }}
-                disabled={!declineReason || (declineReason === 'other' && !declineNote.trim())}
+                loading={pending}
+                disabled={pending || !declineReason || (declineReason === 'other' && !declineNote.trim())}
               >
                 Confirm Decline
               </Button>

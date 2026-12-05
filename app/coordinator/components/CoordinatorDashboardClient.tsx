@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type {
-  ApiError, AssignInput, Assignment, Book, BookRubric, ContactLog, CycleEvent, Dashboard, IsoDay, Notice, Result,
+  ApiError, AssignInput, Assignment, Book, BookRubric, ContactLog, CycleEvent, Dashboard, Draft, IsoDay, Notice, Result,
   ReviewerCandidate, SubmissionChanges, Tab,
 } from '@/lib/coordinator/types'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
@@ -18,6 +18,9 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { FilterPill } from '@/components/ui/FilterPill'
 import { AttentionBadge, ATTENTION_ORDER } from '@/components/ui/AttentionBadge'
+import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog'
+import { DraftCard } from '@/components/patterns/DraftCard'
+import { SubmissionModal } from '@/app/author/components/SubmissionModal'
 import { CoordinatorReviewCard } from './CoordinatorReviewCard'
 import { RubricAssignments } from './RubricAssignments'
 import { CycleHistoryPanel } from './CycleHistoryPanel'
@@ -27,13 +30,18 @@ import { AssignReviewerDialog, type AskAvailabilityInput, type CandidateFilters 
 import { EmailDraftDialog } from './EmailDraftDialog'
 import { DueDateDialog } from './DueDateDialog'
 import { CloseCycleDialog } from './CloseCycleDialog'
+import { AuthorEmailDialog } from './AuthorEmailDialog'
 import type { AssignmentAction } from './AssignmentRow'
-import { availabilityDraft, checkInDraft, reminderDraft, type EmailDraft } from './emailDrafts'
+import { authorReminderDraft, availabilityDraft, checkInDraft, reminderDraft, type EmailDraft } from './emailDrafts'
 import { pageLabel } from './coordinatorFormat'
 import {
-  acceptSubmission, assignReviewer, closeCycle, loadHistory, logContact, reassignReviewer, removeReviewer,
-  searchReviewers, setDueDate, updateSubmission,
+  acceptSubmission, assignReviewer, closeCycle, loadHistory, logContact, reassignReviewer, registerSubmission,
+  removeReviewer, searchReviewers, setDueDate, updateSubmission,
 } from '../contract-actions'
+// Drafts are the coordinator's own unfinished submissions, saved by SubmissionModal
+// in the review service; the contract lists them (Dashboard.drafts) but has no
+// delete, so the existing action is used.
+import { deleteDraft } from '../actions'
 
 type SidebarItem = 'review-management' | 'members'
 
@@ -56,8 +64,8 @@ const ERROR_TITLES: Record<ApiError['code'], string> = {
   NOT_IMPLEMENTED: 'The coordinator dashboard is not available yet',
 }
 
-/** Book actions wired so far. Part 6 adds `remind_author`. */
-const BOOK_ACTIONS: BookAction[] = ['edit', 'accept', 'close']
+/** Every book action is wired (Parts 2, 4 and 6). */
+const BOOK_ACTIONS: BookAction[] = ['edit', 'accept', 'remind_author', 'author_email', 'close']
 
 /** Every reviewer-row action is wired (Parts 3 to 5). */
 const ROW_ACTIONS: AssignmentAction[] = ['review', 'check_in', 'remind', 'change_date', 'reassign', 'remove']
@@ -218,6 +226,12 @@ export function CoordinatorDashboardClient({
   const [draft, setDraft] = useState<DraftState | null>(null)
   const [dueDate, setDueDateFor] = useState<{ book: Book; assignment: Assignment } | null>(null)
   const [closing, setClosing] = useState<ClosingState | null>(null)
+  // Part 6 (ST-1): submit for an author, drafts, author email
+  const [submitting, setSubmitting] = useState<{ draftId: string | null } | null>(null)
+  const [authorEmailFor, setAuthorEmailFor] = useState<Book | null>(null)
+  const [deletingDraft, setDeletingDraft] = useState<Draft | null>(null)
+  const [draftBusy, setDraftBusy] = useState(false)
+  const [pageFeedback, setPageFeedback] = useState<{ success: string | null; error: string | null; notices: Notice[] } | null>(null)
   const searchSeq = useRef(0)
   const [, startTransition] = useTransition()
 
@@ -291,9 +305,29 @@ export function CoordinatorDashboardClient({
     }
   }, [settle])
 
+  /** Shows an email draft and records once that it was shown (Parts 3, 4, 6). */
+  const showDraft = useCallback(async (book: Book, email: EmailDraft, log: ContactLog) => {
+    setDraft({ draft: email, logging: true, logError: null })
+    const result = await logContact(log)
+    setDraft(d => (d && d.draft === email ? { ...d, logging: false, logError: result.ok ? null : result.error } : d))
+    if (result.ok) {
+      router.refresh()
+      if (openBookId === book.id) fetchHistory(book.id)
+    }
+  }, [router, openBookId, fetchHistory])
+
   const handleBookAction = useCallback(async (action: BookAction, book: Book) => {
     if (action === 'edit') {
       setEditing(book)
+      return
+    }
+    if (action === 'remind_author') {
+      const origin = typeof window === 'undefined' ? '' : window.location.origin
+      await showDraft(book, authorReminderDraft({ origin }, book, dashboard?.institution.name ?? ''), { kind: 'author_reminded', documentId: book.id })
+      return
+    }
+    if (action === 'author_email') {
+      setAuthorEmailFor(book)
       return
     }
     if (action === 'accept') {
@@ -318,7 +352,7 @@ export function CoordinatorDashboardClient({
         setBusy(b => ({ ...b, [book.id]: undefined }))
       }
     }
-  }, [settle, settleClose])
+  }, [settle, settleClose, showDraft, dashboard])
 
   const confirmClose = useCallback(async () => {
     if (!closing) return
@@ -391,16 +425,6 @@ export function CoordinatorDashboardClient({
   }, [assign, settle])
 
   // Shows an email draft and records once that it was shown (ST-5, ST-10).
-  const showDraft = useCallback(async (book: Book, email: EmailDraft, log: ContactLog) => {
-    setDraft({ draft: email, logging: true, logError: null })
-    const result = await logContact(log)
-    setDraft(d => (d && d.draft === email ? { ...d, logging: false, logError: result.ok ? null : result.error } : d))
-    if (result.ok) {
-      router.refresh()
-      if (openBookId === book.id) fetchHistory(book.id)
-    }
-  }, [router, openBookId, fetchHistory])
-
   const handleAsk = useCallback(({ people, pages, dueAt }: AskAvailabilityInput) => {
     if (!assign) return
     const { book, rubric } = assign
@@ -453,10 +477,52 @@ export function CoordinatorDashboardClient({
     return result
   }, [dueDate, settle])
 
+  // ── Part 6: submit for an author ───────────────────────────────────────
+
+  const saveAuthorEmail = useCallback(async (authorEmail: string) => {
+    if (!authorEmailFor || !dashboard) throw new Error('No book is being edited')
+    const result = await registerSubmission(authorEmailFor.id, { authorEmail, institutionId: dashboard.institution.id })
+    if (result.ok) settle(authorEmailFor, result, `Author email set to ${authorEmail}.`)
+    return result
+  }, [authorEmailFor, dashboard, settle])
+
+  /** SubmissionModal saved the book; now name the author and the college shown. */
+  const onSubmitted = useCallback(async (documentId: string, authorEmail: string) => {
+    if (!dashboard) return { ok: false as const, message: 'The dashboard is not loaded.' }
+    const result = await registerSubmission(documentId, { authorEmail, institutionId: dashboard.institution.id })
+    if (!result.ok) {
+      return { ok: false as const, message: result.error.message, field: result.error.code === 'VALIDATION' ? result.error.field : undefined }
+    }
+    setPageFeedback({ success: `“${result.data.title}” submitted for ${authorEmail}. It is under Need Assignment, waiting to be accepted.`, error: null, notices: result.notices })
+    setActiveTab('need-assignment')
+    setOpenBookId(result.data.id)
+    syncUrl('need-assignment', result.data.id)
+    fetchHistory(result.data.id)
+    router.refresh()
+    return { ok: true as const }
+  }, [dashboard, fetchHistory, router])
+
+  const confirmDeleteDraft = useCallback(async () => {
+    if (!deletingDraft) return
+    setDraftBusy(true)
+    try {
+      await deleteDraft(deletingDraft.id)
+      setPageFeedback({ success: `Draft “${deletingDraft.title}” deleted.`, error: null, notices: [] })
+      router.refresh()
+    } catch (err) {
+      setPageFeedback({ success: null, error: err instanceof Error ? err.message : 'The draft could not be deleted.', notices: [] })
+    } finally {
+      setDraftBusy(false)
+      setDeletingDraft(null)
+    }
+  }, [deletingDraft, router])
+
   const sidebar = (
     <DashboardSidebar
       title="Coordinator Workspace"
       activeItem={activeSidebarItem}
+      ctaLabel={dashboard ? 'Submit a book' : undefined}
+      onCtaClick={() => setSubmitting({ draftId: null })}
       items={[
         { id: 'review-management', label: 'Review Management' },
         { id: 'members', label: 'Members' },
@@ -541,6 +607,15 @@ export function CoordinatorDashboardClient({
             {notices.map(n => (
               <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>
             ))}
+            {pageFeedback?.success && (
+              <Banner tone="success" className="mb-4" onDismiss={() => setPageFeedback(null)}>{pageFeedback.success}</Banner>
+            )}
+            {pageFeedback?.error && (
+              <Banner tone="error" className="mb-4" onDismiss={() => setPageFeedback(null)}>{pageFeedback.error}</Banner>
+            )}
+            {pageFeedback?.notices.map(n => (
+              <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>
+            ))}
 
             {dashboard && (
               <>
@@ -558,6 +633,26 @@ export function CoordinatorDashboardClient({
                   onChange={changeTab}
                   className="mb-4"
                 />
+
+                {/* ST-1: the coordinator's own unfinished submissions, above Need Assignment */}
+                {activeTab === 'need-assignment' && dashboard.drafts.length > 0 && (
+                  <section className="mb-6" aria-label="Your drafts">
+                    <h2 className="mb-2 text-label-md font-label font-semibold uppercase tracking-wide text-text-secondary">
+                      Your drafts · {dashboard.drafts.length}
+                    </h2>
+                    <div className="space-y-3">
+                      {dashboard.drafts.map(d => (
+                        <DraftCard
+                          key={d.id}
+                          {...d}
+                          onContinue={() => setSubmitting({ draftId: d.id })}
+                          onDelete={() => setDeletingDraft(d)}
+                          deleteDisabled={draftBusy}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 {/* Search and "Needs me" */}
                 <div className="mb-6 flex flex-wrap items-center gap-3">
@@ -703,6 +798,41 @@ export function CoordinatorDashboardClient({
           onConfirm={() => { void confirmClose() }}
         />
       )}
+
+      {dashboard && authorEmailFor && (
+        <AuthorEmailDialog
+          key={authorEmailFor.id}
+          open
+          onClose={() => setAuthorEmailFor(null)}
+          book={authorEmailFor}
+          onSave={saveAuthorEmail}
+        />
+      )}
+
+      {dashboard && submitting && (
+        <SubmissionModal
+          key={submitting.draftId ?? 'new'}
+          isOpen
+          onClose={() => setSubmitting(null)}
+          rubrics={dashboard.rubrics.map(r => ({ id: r.id, title: r.title, description: null }))}
+          customSubjectMatters={[]}
+          displayName=""
+          authorInstitution={dashboard.institution.name}
+          documentId={submitting.draftId ?? undefined}
+          coordinator={{ onSubmitted }}
+        />
+      )}
+
+      <ConfirmationDialog
+        isOpen={deletingDraft !== null}
+        onClose={() => setDeletingDraft(null)}
+        title="Delete draft?"
+        message={deletingDraft ? `“${deletingDraft.title}” will be removed. This cannot be undone.` : ''}
+        confirmLabel="Keep draft"
+        discardLabel="Delete"
+        onConfirm={() => setDeletingDraft(null)}
+        onDiscard={() => { void confirmDeleteDraft() }}
+      />
     </DashboardShell>
   )
 }

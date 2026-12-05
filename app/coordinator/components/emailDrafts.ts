@@ -122,6 +122,28 @@ export function reminderDraft({ origin }: DraftContext, book: Book, rubric: Book
 }
 
 /** The mailto: link for a draft: recipients in BCC so they do not see each other. */
+/** ST-1: nudge an author who has not joined yet to sign up with the email the book was submitted for. */
+export function authorReminderDraft({ origin }: DraftContext, book: Book, institutionName: string): EmailDraft {
+  const rubrics = book.rubrics.map(r => r.rubricTitle).join(', ')
+  const lines = [
+    `Hello ${book.author.name || ''},`.replace(' ,', ','),
+    '',
+    `“${book.title}” was submitted for peer review at ${institutionName}${book.submittedBy ? ` by ${book.submittedBy.name}` : ''}.`,
+    rubrics ? `Rubrics: ${rubrics}.` : null,
+    '',
+    `To see the reviews when they are released, please sign up at ${origin}/login with this email address (${book.author.email}).`,
+    'The book and its reports then appear on your dashboard.',
+    '',
+    'Thank you,',
+  ].filter((l): l is string => l !== null)
+  return {
+    title: 'Remind the author',
+    to: [{ name: book.author.name, email: book.author.email }],
+    subject: `Your book “${book.title}” is in peer review`,
+    body: lines.join('\n'),
+  }
+}
+
 export function mailtoHref(draft: EmailDraft) {
   const params = new URLSearchParams({
     bcc: draft.to.map(t => t.email).join(','),

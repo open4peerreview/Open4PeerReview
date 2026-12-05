@@ -1,8 +1,9 @@
-import type { Book, BookRubric, Contact, IsoDay, Page } from '@/lib/coordinator/types'
+import type { Assignment, Book, BookRubric, Contact, IsoDay, Page } from '@/lib/coordinator/types'
 import { formatDay, pageLabel } from './coordinatorFormat'
 
 // Email drafts the coordinator sends from their own email app (ST-5, ST-10,
-// ST-1). The platform never sends these; it shows the draft, with Copy and a
+// ST-1). Every draft carries the same lines: book, rubric, scope, due date and
+// the platform link, plus a sign-up line when the recipient has no account. The platform never sends these; it shows the draft, with Copy and a
 // mailto: link, and records that it was shown with logContact.
 
 export interface EmailDraft {
@@ -34,7 +35,6 @@ export function availabilityDraft(
   pages: string[] | null,
   dueAt: IsoDay | null,
 ): EmailDraft {
-  const anyWithoutAccount = people.some(p => p.userId === null)
   const lines = [
     'Hello,',
     '',
@@ -43,7 +43,7 @@ export function availabilityDraft(
     `Scope: ${pagesLine(pages, book.pages)}.`,
     dueAt ? `Due date: ${formatDay(dueAt)}.` : 'Due date: to be agreed.',
     `Platform: ${origin}/reviewer`,
-    ...(anyWithoutAccount ? [`If you do not have an account yet, sign up at ${origin}/login with this email address.`] : []),
+    ...signUpLine(origin, people),
     '',
     'Please reply to this email to let me know.',
     '',
@@ -53,6 +53,70 @@ export function availabilityDraft(
     title: 'Ask availability',
     to: people.map(p => ({ name: p.name, email: p.email })),
     subject: `Availability to review “${book.title}” (${rubric.rubricTitle})`,
+    body: lines.join('\n'),
+  }
+}
+
+function signUpLine(origin: string, people: Contact[]) {
+  return people.some(p => p.userId === null)
+    ? [`If you do not have an account yet, sign up at ${origin}/login with this email address.`]
+    : []
+}
+
+function assignmentLines(origin: string, book: Book, rubric: BookRubric, a: Assignment) {
+  const pages = a.pages ? a.pages.map(p => p.url) : null
+  return [
+    `Book: ${book.title}`,
+    `Rubric: ${rubric.rubricTitle}`,
+    `Scope: ${pagesLine(pages, book.pages)}.`,
+    a.dueAt ? `Due date: ${formatDay(a.dueAt)}.` : 'Due date: none set.',
+    `Platform: ${origin}/reviewer`,
+    ...signUpLine(origin, [a.reviewer]),
+  ]
+}
+
+/** ST-10: ask a reviewer how the work is going, without pressing. */
+export function checkInDraft({ origin }: DraftContext, book: Book, rubric: BookRubric, a: Assignment): EmailDraft {
+  const first = a.reviewer.name.split(' ')[0]
+  const lines = [
+    `Hello ${first},`,
+    '',
+    `I wanted to check in on your review of “${book.title}”. How is it going? If anything is unclear or in the way, let me know and I will help.`,
+    '',
+    ...assignmentLines(origin, book, rubric, a),
+    '',
+    'Thank you,',
+  ]
+  return {
+    title: `Check in with ${a.reviewer.name}`,
+    to: [{ name: a.reviewer.name, email: a.reviewer.email }],
+    subject: `Checking in: your review of “${book.title}”`,
+    body: lines.join('\n'),
+  }
+}
+
+/** ST-10: remind a reviewer of a due date that is near or passed. */
+export function reminderDraft({ origin }: DraftContext, book: Book, rubric: BookRubric, a: Assignment, today = new Date()): EmailDraft {
+  const first = a.reviewer.name.split(' ')[0]
+  const overdue = a.dueAt !== null && a.dueAt < today.toISOString().slice(0, 10)
+  const ask = a.dueAt
+    ? overdue
+      ? `The due date for your review of “${book.title}” was ${formatDay(a.dueAt)}. Could you submit it as soon as you can, or tell me a date that works?`
+      : `A reminder that your review of “${book.title}” is due on ${formatDay(a.dueAt)}. Please tell me if that date no longer works.`
+    : `A reminder about your review of “${book.title}”. Could you tell me when you expect to submit it?`
+  const lines = [
+    `Hello ${first},`,
+    '',
+    ask,
+    '',
+    ...assignmentLines(origin, book, rubric, a),
+    '',
+    'Thank you,',
+  ]
+  return {
+    title: `Remind ${a.reviewer.name}`,
+    to: [{ name: a.reviewer.name, email: a.reviewer.email }],
+    subject: `Reminder: your review of “${book.title}”${a.dueAt ? ` (due ${formatDay(a.dueAt)})` : ''}`,
     body: lines.join('\n'),
   }
 }

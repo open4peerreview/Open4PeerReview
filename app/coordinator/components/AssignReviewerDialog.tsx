@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type {
-  ApiError, AssignInput, Book, BookRubric, Institution, IsoDay, Rubric, ReviewerCandidate, ReviewerQuery,
+  ApiError, AssignInput, Assignment, Book, BookRubric, Institution, IsoDay, Rubric, ReviewerCandidate, ReviewerQuery,
 } from '@/lib/coordinator/types'
 import { Modal, ModalContent } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
@@ -13,6 +13,7 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { ReviewerCandidateCard } from './ReviewerCandidateCard'
 import { PageScopePicker } from './PageScopePicker'
 import { CompensationFields, type CompensationValue } from './CompensationFields'
+import { formatDay, pagesSummary } from './coordinatorFormat'
 
 function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ')
@@ -46,6 +47,13 @@ export interface AssignReviewerDialogProps {
   submitting?: 'assign' | 'ask' | null
   /** The last error from assignReviewer. VALIDATION errors show beside their field. */
   error?: ApiError | null
+  /**
+   * Part 4 (ST-10): hand this reviewer's work to someone else. The pages and
+   * due date stay, so their fields are read only, one person can be chosen,
+   * and there is no availability ask. `onAssign` then carries that reviewer's
+   * pages and date; the caller calls `reassign`, not `assignReviewer`.
+   */
+  reassigning?: Assignment | null
 }
 
 const EMPTY_COMP: CompensationValue = { paidBy: null, homeApprovalConfirmed: false }
@@ -58,11 +66,13 @@ const EMPTY_COMP: CompensationValue = { paidBy: null, homeApprovalConfirmed: fal
 export function AssignReviewerDialog({
   open, onClose, book, rubric, managingInstitution, candidates, candidatesLoading = false,
   filters, onFiltersChange, disciplines, rubrics, institutions, onAssign, onAskAvailability,
-  submitting = null, error = null,
+  submitting = null, error = null, reassigning = null,
 }: AssignReviewerDialogProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [pages, setPages] = useState<string[] | null>(rubric.lastAsk?.pages ?? null)
-  const [dueAt, setDueAt] = useState<IsoDay | null>(rubric.lastAsk?.dueAt ?? null)
+  const [pages, setPages] = useState<string[] | null>(
+    reassigning ? (reassigning.pages?.map(p => p.url) ?? null) : (rubric.lastAsk?.pages ?? null),
+  )
+  const [dueAt, setDueAt] = useState<IsoDay | null>(reassigning ? reassigning.dueAt : (rubric.lastAsk?.dueAt ?? null))
   const [comp, setComp] = useState<CompensationValue>(EMPTY_COMP)
   const [invite, setInvite] = useState<{ name: string; email: string; institutionId: string } | null>(null)
 
@@ -78,7 +88,9 @@ export function AssignReviewerDialog({
 
   const toggle = (c: ReviewerCandidate) => {
     setInvite(null)
-    setSelectedIds(ids => ids.includes(c.person.id) ? ids.filter(id => id !== c.person.id) : [...ids, c.person.id])
+    setSelectedIds(ids => ids.includes(c.person.id)
+      ? ids.filter(id => id !== c.person.id)
+      : reassigning ? [c.person.id] : [...ids, c.person.id])
     setComp(EMPTY_COMP)
   }
 
@@ -107,8 +119,10 @@ export function AssignReviewerDialog({
         {/* Header */}
         <header className="flex items-start justify-between gap-4 border-b border-border px-6 py-4">
           <div className="min-w-0">
-            <p className="text-label-sm font-label font-semibold uppercase tracking-widest text-text-muted">Assign reviewer</p>
-            <h2 className="mt-1 font-heading text-heading-sm text-text-primary leading-snug">{rubric.rubricTitle}</h2>
+            <p className="text-label-sm font-label font-semibold uppercase tracking-widest text-text-muted">{reassigning ? 'Reassign' : 'Assign reviewer'}</p>
+            <h2 className="mt-1 font-heading text-heading-sm text-text-primary leading-snug">
+              {reassigning ? `${reassigning.reviewer.name}’s work on ${rubric.rubricTitle}` : rubric.rubricTitle}
+            </h2>
             <p className="mt-0.5 truncate text-body-sm text-text-secondary">{book.title}</p>
           </div>
           <Button variant="icon" onClick={onClose} disabled={busy} aria-label="Close">
@@ -193,7 +207,9 @@ export function AssignReviewerDialog({
               {invite ? (
                 <p className="mt-2 text-body-sm text-text-primary">{invite.name || 'New person'} <span className="text-text-muted">(invite)</span></p>
               ) : selected.length === 0 ? (
-                <p className="mt-2 text-body-sm text-text-muted">Pick one person to assign, or several to ask about availability.</p>
+                <p className="mt-2 text-body-sm text-text-muted">
+                  {reassigning ? 'Pick the person who takes over.' : 'Pick one person to assign, or several to ask about availability.'}
+                </p>
               ) : (
                 <ul className="mt-2 flex flex-wrap gap-1.5">
                   {selected.map(c => (
@@ -206,24 +222,42 @@ export function AssignReviewerDialog({
               )}
             </div>
 
-            <PageScopePicker
-              pages={book.pages}
-              value={pages}
-              onChange={setPages}
-              uncovered={rubric.uncoveredPages.map(p => p.url)}
-              error={fieldError('pages')}
-              disabled={busy}
-            />
+            {reassigning ? (
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                <div>
+                  <dt className="text-label-sm font-label font-semibold uppercase tracking-widest text-text-muted">Pages</dt>
+                  <dd className="mt-0.5 text-body-sm text-text-primary">{pagesSummary(reassigning.pages, book.pages.length)}</dd>
+                </div>
+                <div>
+                  <dt className="text-label-sm font-label font-semibold uppercase tracking-widest text-text-muted">Due</dt>
+                  <dd className="mt-0.5 text-body-sm text-text-primary">{reassigning.dueAt ? formatDay(reassigning.dueAt) : 'No due date'}</dd>
+                </div>
+                <p className="col-span-2 text-body-sm text-text-muted">
+                  The same pages and date pass to the new reviewer. {reassigning.reviewer.name}’s draft is kept and locked; only its numbers stay visible.
+                </p>
+              </dl>
+            ) : (
+              <>
+                <PageScopePicker
+                  pages={book.pages}
+                  value={pages}
+                  onChange={setPages}
+                  uncovered={rubric.uncoveredPages.map(p => p.url)}
+                  error={fieldError('pages')}
+                  disabled={busy}
+                />
 
-            <Input
-              label="Due date"
-              optional
-              type="date"
-              value={dueAt ?? ''}
-              onChange={e => setDueAt(e.target.value || null)}
-              error={fieldError('dueAt')}
-              disabled={busy}
-            />
+                <Input
+                  label="Due date"
+                  optional
+                  type="date"
+                  value={dueAt ?? ''}
+                  onChange={e => setDueAt(e.target.value || null)}
+                  error={fieldError('dueAt')}
+                  disabled={busy}
+                />
+              </>
+            )}
 
             {needsComp && (
               <CompensationFields
@@ -242,18 +276,22 @@ export function AssignReviewerDialog({
           {generalError && <Banner tone="error">{generalError.message}</Banner>}
           <div className="flex flex-wrap items-center justify-end gap-3">
             <p className="mr-auto text-body-sm text-text-muted">
-              {selected.length > 1 ? `Assign takes one person. Ask all ${selected.length} about availability first.` : 'Assigning sends the reviewer a request to accept.'}
+              {reassigning
+                ? 'The new reviewer is asked to accept and starts blank.'
+                : selected.length > 1 ? `Assign takes one person. Ask all ${selected.length} about availability first.` : 'Assigning sends the reviewer a request to accept.'}
             </p>
-            <Button
-              variant="secondary"
-              disabled={selected.length === 0 || busy}
-              loading={submitting === 'ask'}
-              onClick={() => onAskAvailability({ people: selected, pages, dueAt })}
-            >
-              Ask availability{selected.length > 1 ? ` (${selected.length})` : ''}
-            </Button>
+            {!reassigning && (
+              <Button
+                variant="secondary"
+                disabled={selected.length === 0 || busy}
+                loading={submitting === 'ask'}
+                onClick={() => onAskAvailability({ people: selected, pages, dueAt })}
+              >
+                Ask availability{selected.length > 1 ? ` (${selected.length})` : ''}
+              </Button>
+            )}
             <Button variant="primary" disabled={!canAssign || busy} loading={submitting === 'assign'} onClick={submit}>
-              Assign
+              {reassigning ? 'Reassign' : 'Assign'}
             </Button>
           </div>
         </footer>

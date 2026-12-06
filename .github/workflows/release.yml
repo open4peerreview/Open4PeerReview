@@ -78,4 +78,4 @@ jobs:
       - name: Upload extension zip to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" extension/dist.zip --clobber
+        run: gh release upload "$TAG" extension/open4-peer-review-extension.zip --clobber

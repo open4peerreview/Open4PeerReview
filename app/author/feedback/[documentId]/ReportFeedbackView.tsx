@@ -77,6 +77,8 @@ interface Props {
   pdfUrl?: string | null
   /** Optional slot rendered inside the right panel above the reviewer summary (e.g. CoordinatorDecisionBar). */
   decisionSlot?: React.ReactNode
+  /** Where "Back to Dashboard" goes. Default: worked out from `?from=`. */
+  backHref?: string
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -108,6 +110,7 @@ export function ReportFeedbackView({
   reviews,
   allRubrics: allRubricsFromProps,
   decisionSlot,
+  backHref: backHrefFromProps,
 }: Props) {
   const router = useRouter()
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({})
@@ -118,11 +121,13 @@ export function ReportFeedbackView({
   const searchParams = useSearchParams()
   const from = searchParams.get('from')
   const requestedRubricId = searchParams.get('rubric')
-  const backHref = from === 'reviewer'
-    ? '/reviewer?tab=completed'
-    : from === 'coordinator'
-      ? '/coordinator'
-      : '/author'
+  const backHref = backHrefFromProps ?? (
+    from === 'reviewer'
+      ? '/reviewer?tab=completed'
+      : from === 'coordinator'
+        ? '/coordinator'
+        : '/author'
+  )
 
   const allRubrics: { id: string; title: string; itemIds: string[] }[] = allRubricsFromProps ?? []
 

@@ -3,9 +3,12 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { acceptDocument, declineDocument } from '@/app/coordinator/actions'
+import { acceptMyDocument, declineMyDocument } from '@/app/coordinator/contract-actions'
+import type { ApiError, Notice } from '@/lib/coordinator/types'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
+import { Banner } from '@/components/ui/Banner'
 
 type SortOrder = 'az' | 'recent' | 'oldest'
 type Tab = 'my-reviews' | 'active-public' | 'active-private' | 'completed' | 'completed-public' | 'completed-private' | 'task-pool'
@@ -25,11 +28,22 @@ interface Props {
   displayName: string
   activeCards: Omit<ReviewerCardProps, 'onNavigate'>[]
   completedCards: CompletedReviewCardProps[]
-  taskCards: Omit<TaskPoolCardProps, 'onAccept' | 'onDecline'>[]
+  taskCards: Omit<TaskPoolCardProps, 'onAccept' | 'onDecline' | 'pending'>[]
+  /**
+   * Part 7 (#41): where the cards came from. On the contract, Accept and Decline
+   * go through it too and its notices and errors are shown. Default: as before.
+   */
+  source?: 'legacy' | 'contract'
+  notices?: Notice[]
+  error?: ApiError | null
 }
 
+/** ST-7: the one line that tells reviewers what coordinators can and cannot see. */
+const PROGRESS_NOTE = 'Coordinators can see how far along each review is (criteria rated, comments, annotations), never what you wrote.'
 
-export function ReviewerDashboardClient({ displayName: _displayName, activeCards, completedCards, taskCards }: Props) {
+export function ReviewerDashboardClient({
+  displayName: _displayName, activeCards, completedCards, taskCards, source = 'legacy', notices = [], error = null,
+}: Props) {
   const searchParams = useSearchParams()
   const router = useRouter()
   const initialTab = (searchParams.get('tab') ?? 'my-reviews') as Tab
@@ -38,6 +52,33 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
   const [acceptConfirm, setAcceptConfirm] = useState<{ id: string; publicReview: boolean } | null>(null)
   const [sortBy, setSortBy] = useState<SortOrder>('az')
   const [showSubmittedModal, setShowSubmittedModal] = useState(searchParams.get('submitted') === 'true')
+  // Part 7: which book an accept or decline is running for, and what the contract answered.
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ error: ApiError | null; notices: Notice[] }>({ error: null, notices: [] })
+
+  const accept = async (id: string) => {
+    if (source !== 'contract') {
+      await acceptDocument(id)
+      return true
+    }
+    setPendingId(id)
+    const result = await acceptMyDocument(id)
+    setPendingId(null)
+    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
+    return result.ok
+  }
+
+  const decline = async (id: string, note: string) => {
+    if (source !== 'contract') {
+      await declineDocument(id, note)
+      return true
+    }
+    setPendingId(id)
+    const result = await declineMyDocument(id, note)
+    setPendingId(null)
+    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
+    return result.ok
+  }
 
   // Clear ?submitted from the URL so a refresh doesn't re-show the modal
   useEffect(() => {
@@ -65,7 +106,7 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
   // ── My Reviews ──────────────────────────────────────────────────────────────
 
   const getCardStatus = (card: typeof activeCards[number]) =>
-    card.rubrics.some(r => r.ratedCount > 0) ? 'in-progress' : 'not-started'
+    card.rubrics.some(r => r.ratedCount > 0 || r.status === 'in_progress' || r.status === 'returned') ? 'in-progress' : 'not-started'
 
   const baseActiveCards =
     activeTab === 'active-public'  ? activeCards.filter(c => c.publicReview === true) :
@@ -145,7 +186,7 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
   )
 
   const headingMap: Record<Tab, { heading: string; description: string }> = {
-    'my-reviews':        { heading: 'Active Reviews',            description: 'Manage your active review assignments.' },
+    'my-reviews':        { heading: 'Active Reviews',            description: source === 'contract' ? `Manage your active review assignments. ${PROGRESS_NOTE}` : 'Manage your active review assignments.' },
     'active-public':     { heading: 'Active Public Reviews',     description: 'Public reviews currently in progress.' },
     'active-private':    { heading: 'Active Private Reviews',    description: 'Private reviews currently in progress.' },
     'completed':         { heading: 'Completed Reviews',         description: 'Reviews you have submitted.' },
@@ -172,6 +213,20 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
             {description}
           </p>
         </div>
+
+        {/* Part 7: what the contract answered */}
+        {error && (
+          <Banner tone="error" className="mb-6" title="Your assignments could not be loaded">{error.message}</Banner>
+        )}
+        {notices.map(n => <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>)}
+        {feedback.error && (
+          <Banner tone="error" className="mb-4" onDismiss={() => setFeedback(f => ({ ...f, error: null }))}>
+            {feedback.error.message}{feedback.error.code === 'CONFLICT' && ' Reload to see the current state.'}
+          </Banner>
+        )}
+        {feedback.notices.map(n => (
+          <Banner key={n.code + n.message} tone="warning" className="mb-4" onDismiss={() => setFeedback(f => ({ ...f, notices: [] }))}>{n.message}</Banner>
+        ))}
 
         {/* Active Reviews tab */}
         {(['my-reviews', 'active-public', 'active-private'] as Tab[]).includes(activeTab) && (() => {
@@ -278,11 +333,12 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
                     <TaskPoolCard
                       key={card.id}
                       {...card}
+                      pending={pendingId === card.id}
                       onAccept={() => {
                         setAcceptConfirm({ id: card.id, publicReview: card.publicReview ?? false })
                       }}
                       onDecline={async (id, declineNote) => {
-                        await declineDocument(id, declineNote)
+                        if (!(await decline(id, declineNote))) return
                         router.refresh()
                         setConfirmModal('declined')
                       }}
@@ -324,10 +380,13 @@ export function ReviewerDashboardClient({ displayName: _displayName, activeCards
             <Button
               variant="primary"
               size="md"
+              loading={acceptConfirm !== null && pendingId === acceptConfirm.id}
+              disabled={pendingId !== null}
               onClick={async () => {
                 if (!acceptConfirm) return
-                await acceptDocument(acceptConfirm.id)
+                const ok = await accept(acceptConfirm.id)
                 setAcceptConfirm(null)
+                if (!ok) return
                 router.refresh()
                 setActiveTab('my-reviews')
                 setConfirmModal('accepted')

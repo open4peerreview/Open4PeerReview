@@ -5,8 +5,8 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type {
-  ApiError, AssignInput, Assignment, Book, BookRubric, CycleEvent, Dashboard, Notice, Result, ReviewerCandidate,
-  SubmissionChanges, Tab,
+  ApiError, AssignInput, Assignment, Book, BookRubric, ContactLog, CycleEvent, Dashboard, IsoDay, Notice, Result,
+  ReviewerCandidate, SubmissionChanges, Tab,
 } from '@/lib/coordinator/types'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
 import { DashboardSidebar } from '@/components/patterns/DashboardSidebar'
@@ -25,11 +25,14 @@ import { BookActionBar, type BookAction } from './BookActionBar'
 import { EditSubmissionDialog } from './EditSubmissionDialog'
 import { AssignReviewerDialog, type AskAvailabilityInput, type CandidateFilters } from './AssignReviewerDialog'
 import { EmailDraftDialog } from './EmailDraftDialog'
+import { DueDateDialog } from './DueDateDialog'
+import { CloseCycleDialog } from './CloseCycleDialog'
 import type { AssignmentAction } from './AssignmentRow'
-import { availabilityDraft, type EmailDraft } from './emailDrafts'
+import { availabilityDraft, checkInDraft, reminderDraft, type EmailDraft } from './emailDrafts'
 import { pageLabel } from './coordinatorFormat'
 import {
-  acceptSubmission, assignReviewer, loadHistory, logContact, removeReviewer, searchReviewers, updateSubmission,
+  acceptSubmission, assignReviewer, closeCycle, loadHistory, logContact, reassignReviewer, removeReviewer,
+  searchReviewers, setDueDate, updateSubmission,
 } from '../contract-actions'
 
 type SidebarItem = 'review-management' | 'members'
@@ -53,16 +56,25 @@ const ERROR_TITLES: Record<ApiError['code'], string> = {
   NOT_IMPLEMENTED: 'The coordinator dashboard is not available yet',
 }
 
-/** Book actions wired so far. Part 4 adds `close`, Part 6 adds `remind_author`. */
-const BOOK_ACTIONS: BookAction[] = ['edit', 'accept']
+/** Book actions wired so far. Part 6 adds `remind_author`. */
+const BOOK_ACTIONS: BookAction[] = ['edit', 'accept', 'close']
 
-/** Reviewer-row actions wired so far. Part 4 adds check in, remind, change date and reassign; Part 5 adds review. */
-const ROW_ACTIONS: AssignmentAction[] = ['remove']
+/** Reviewer-row actions wired so far. Part 5 adds `review`. */
+const ROW_ACTIONS: AssignmentAction[] = ['check_in', 'remind', 'change_date', 'reassign', 'remove']
 
-/** The Assign dialog, open for one rubric of one book. */
+/** The Assign dialog, open for one rubric of one book; with `reassigning`, it hands that work over. */
 interface AssignState {
   book: Book
   rubric: BookRubric
+  reassigning?: Assignment
+}
+
+/** The Close cycle confirmation, after the contract answered CONFLICT with open work. */
+interface ClosingState {
+  book: Book
+  openWork: NonNullable<ApiError['openWork']>
+  submitting: boolean
+  error: ApiError | null
 }
 
 interface DraftState {
@@ -111,14 +123,19 @@ function historyFromResult(result: Result<CycleEvent[]> | null): HistoryState {
     : { events: null, loading: false, error: result.error.message }
 }
 
-/** Keeps `?tab=` and `?book=` in the address bar without a navigation. */
+/**
+ * Keeps `?tab=` and `?book=` in the address bar without a navigation. The state
+ * is null on purpose: Next patches replaceState and only syncs its router when
+ * the state is not its own, and without that sync the next router.refresh()
+ * puts the old URL back.
+ */
 function syncUrl(tab: Tab, bookId: string | null) {
   if (typeof window === 'undefined') return
   const url = new URL(window.location.href)
   url.searchParams.set('tab', tab)
   if (bookId) url.searchParams.set('book', bookId)
   else url.searchParams.delete('book')
-  window.history.replaceState(window.history.state, '', url)
+  window.history.replaceState(null, '', url)
 }
 
 function matches(book: Book, query: string) {
@@ -185,6 +202,8 @@ export function CoordinatorDashboardClient({
   const [assignSubmitting, setAssignSubmitting] = useState<'assign' | 'ask' | null>(null)
   const [rowBusy, setRowBusy] = useState<Record<string, AssignmentAction | undefined>>({})
   const [draft, setDraft] = useState<DraftState | null>(null)
+  const [dueDate, setDueDateFor] = useState<{ book: Book; assignment: Assignment } | null>(null)
+  const [closing, setClosing] = useState<ClosingState | null>(null)
   const searchSeq = useRef(0)
   const [, startTransition] = useTransition()
 
@@ -248,6 +267,16 @@ export function CoordinatorDashboardClient({
     return result
   }, [router, openBookId, fetchHistory])
 
+  // ST-12: a closed book leaves its tab, so follow it to Closed and keep it open.
+  const settleClose = useCallback((book: Book, result: Result<Book>) => {
+    settle(book, result, 'Cycle closed. Released reviews stay visible to the author.')
+    if (result.ok) {
+      setActiveTab('closed')
+      setOpenBookId(book.id)
+      syncUrl('closed', book.id)
+    }
+  }, [settle])
+
   const handleBookAction = useCallback(async (action: BookAction, book: Book) => {
     if (action === 'edit') {
       setEditing(book)
@@ -260,8 +289,34 @@ export function CoordinatorDashboardClient({
       } finally {
         setBusy(b => ({ ...b, [book.id]: undefined }))
       }
+      return
     }
-  }, [settle])
+    if (action === 'close') {
+      setBusy(b => ({ ...b, [book.id]: 'close' }))
+      try {
+        const result = await closeCycle(book.id)
+        if (!result.ok && result.error.code === 'CONFLICT' && result.error.openWork) {
+          setClosing({ book, openWork: result.error.openWork, submitting: false, error: null })
+        } else {
+          settleClose(book, result)
+        }
+      } finally {
+        setBusy(b => ({ ...b, [book.id]: undefined }))
+      }
+    }
+  }, [settle, settleClose])
+
+  const confirmClose = useCallback(async () => {
+    if (!closing) return
+    setClosing(c => c && { ...c, submitting: true, error: null })
+    const result = await closeCycle(closing.book.id, { cancelOpenWork: true })
+    if (result.ok) {
+      setClosing(null)
+      settleClose(closing.book, result)
+    } else {
+      setClosing(c => c && { ...c, submitting: false, error: result.error })
+    }
+  }, [closing, settleClose])
 
   const saveEdit = useCallback(async (changes: SubmissionChanges) => {
     if (!editing) throw new Error('No book is being edited')
@@ -272,11 +327,11 @@ export function CoordinatorDashboardClient({
 
   // ── Part 3: assign ──────────────────────────────────────────────────────
 
-  const openAssign = useCallback((book: Book, rubric: BookRubric) => {
+  const openAssign = useCallback((book: Book, rubric: BookRubric, reassigning?: Assignment) => {
     setFilters({})
     setCandidates([])
     setAssignError(null)
-    setAssign({ book, rubric })
+    setAssign({ book, rubric, reassigning })
   }, [])
 
   // Candidates follow the open rubric and the filters, with a short pause while typing.
@@ -305,40 +360,81 @@ export function CoordinatorDashboardClient({
     if (!assign) return
     setAssignSubmitting('assign')
     setAssignError(null)
-    const result = await assignReviewer(input)
+    const old = assign.reassigning
+    const result = old
+      ? await reassignReviewer(old.assignmentId, { reviewer: input.reviewer, compensation: input.compensation })
+      : await assignReviewer(input)
     setAssignSubmitting(null)
     if (result.ok) {
       setAssign(null)
-      settle(assign.book, result, 'Reviewer assigned. They have been asked to accept.')
+      settle(assign.book, result, old
+        ? `${old.reviewer.name}’s work reassigned. The new reviewer has been asked to accept.`
+        : 'Reviewer assigned. They have been asked to accept.')
     } else {
+      // ST-10: when a check fails, the old reviewer stays and the dialog says why.
       setAssignError(result.error)
     }
   }, [assign, settle])
 
-  const handleAsk = useCallback(async ({ people, pages, dueAt }: AskAvailabilityInput) => {
-    if (!assign) return
-    const { book, rubric } = assign
-    const origin = typeof window === 'undefined' ? '' : window.location.origin
-    const email = availabilityDraft({ origin }, book, rubric, people.map(p => ({ ...p.person, userId: p.person.id })), pages, dueAt)
-    setAssign(null)
+  // Shows an email draft and records once that it was shown (ST-5, ST-10).
+  const showDraft = useCallback(async (book: Book, email: EmailDraft, log: ContactLog) => {
     setDraft({ draft: email, logging: true, logError: null })
-    const result = await logContact({ kind: 'availability_asked', documentId: book.id, rubricId: rubric.rubricId, pages, dueAt })
+    const result = await logContact(log)
     setDraft(d => (d && d.draft === email ? { ...d, logging: false, logError: result.ok ? null : result.error } : d))
     if (result.ok) {
       router.refresh()
       if (openBookId === book.id) fetchHistory(book.id)
     }
-  }, [assign, router, openBookId, fetchHistory])
+  }, [router, openBookId, fetchHistory])
+
+  const handleAsk = useCallback(({ people, pages, dueAt }: AskAvailabilityInput) => {
+    if (!assign) return
+    const { book, rubric } = assign
+    const origin = typeof window === 'undefined' ? '' : window.location.origin
+    const email = availabilityDraft({ origin }, book, rubric, people.map(p => ({ ...p.person, userId: p.person.id })), pages, dueAt)
+    setAssign(null)
+    void showDraft(book, email, { kind: 'availability_asked', documentId: book.id, rubricId: rubric.rubricId, pages, dueAt })
+  }, [assign, showDraft])
+
+  // ── Part 4: follow up ───────────────────────────────────────────────────
 
   const handleRowAction = useCallback(async (action: AssignmentAction, assignment: Assignment, book: Book) => {
-    if (action !== 'remove') return
-    setRowBusy(b => ({ ...b, [assignment.assignmentId]: action }))
-    try {
-      settle(book, await removeReviewer(assignment.assignmentId), `${assignment.reviewer.name} removed from ${book.title}.`)
-    } finally {
-      setRowBusy(b => ({ ...b, [assignment.assignmentId]: undefined }))
+    const rubric = book.rubrics.find(r => r.assignments.some(a => a.assignmentId === assignment.assignmentId))
+    if (!rubric) return
+    const origin = typeof window === 'undefined' ? '' : window.location.origin
+    switch (action) {
+      case 'check_in':
+        return showDraft(book, checkInDraft({ origin }, book, rubric, assignment), { kind: 'check_in_sent', assignmentId: assignment.assignmentId })
+      case 'remind':
+        return showDraft(book, reminderDraft({ origin }, book, rubric, assignment), { kind: 'reminder_sent', assignmentId: assignment.assignmentId })
+      case 'change_date':
+        setDueDateFor({ book, assignment })
+        return
+      case 'reassign':
+        openAssign(book, rubric, assignment)
+        return
+      case 'remove':
+        setRowBusy(b => ({ ...b, [assignment.assignmentId]: action }))
+        try {
+          settle(book, await removeReviewer(assignment.assignmentId), `${assignment.reviewer.name} removed from ${book.title}.`)
+        } finally {
+          setRowBusy(b => ({ ...b, [assignment.assignmentId]: undefined }))
+        }
+        return
+      default:
+        return
     }
-  }, [settle])
+  }, [settle, showDraft, openAssign])
+
+  const saveDueDate = useCallback(async (dueAt: IsoDay | null) => {
+    if (!dueDate) throw new Error('No assignment is being edited')
+    const { book, assignment } = dueDate
+    const result = await setDueDate(assignment.assignmentId, dueAt)
+    if (result.ok) {
+      settle(book, result, dueAt ? `${assignment.reviewer.name}’s due date moved.` : `${assignment.reviewer.name}’s due date removed.`)
+    }
+    return result
+  }, [dueDate, settle])
 
   const sidebar = (
     <DashboardSidebar
@@ -537,7 +633,8 @@ export function CoordinatorDashboardClient({
 
       {dashboard && assign && (
         <AssignReviewerDialog
-          key={`${assign.book.id}:${assign.rubric.rubricId}`}
+          key={`${assign.book.id}:${assign.rubric.rubricId}:${assign.reassigning?.assignmentId ?? ''}`}
+          reassigning={assign.reassigning ?? null}
           open
           onClose={() => setAssign(null)}
           book={assign.book}
@@ -564,6 +661,29 @@ export function CoordinatorDashboardClient({
           draft={draft.draft}
           logging={draft.logging}
           logError={draft.logError}
+        />
+      )}
+
+      {dueDate && (
+        <DueDateDialog
+          key={dueDate.assignment.assignmentId}
+          open
+          onClose={() => setDueDateFor(null)}
+          assignment={dueDate.assignment}
+          bookTitle={dueDate.book.title}
+          onSave={saveDueDate}
+        />
+      )}
+
+      {closing && (
+        <CloseCycleDialog
+          open
+          onClose={() => setClosing(null)}
+          book={closing.book}
+          openWork={closing.openWork}
+          submitting={closing.submitting}
+          error={closing.error}
+          onConfirm={() => { void confirmClose() }}
         />
       )}
     </DashboardShell>

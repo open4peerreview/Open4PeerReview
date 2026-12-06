@@ -2,7 +2,13 @@ import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { CoordinatorDashboard } from './components/CoordinatorDashboard'
 
-export default async function CoordinatorPage() {
+type SearchParams = Record<string, string | string[] | undefined>
+
+function first(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+export default async function CoordinatorPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
@@ -18,5 +24,12 @@ export default async function CoordinatorPage() {
   const roles: string[] = profile.roles ?? []
   if (!roles.includes('coordinator') && profile.role !== 'admin') redirect('/author')
 
-  return <CoordinatorDashboard />
+  const params = await searchParams
+  return (
+    <CoordinatorDashboard
+      tab={first(params.tab)}
+      book={first(params.book)}
+      college={first(params.college)}
+    />
+  )
 }

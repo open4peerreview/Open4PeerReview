@@ -4,17 +4,21 @@ import { EXPERT_DOMAIN_LABELS } from '@/types'
 import type { ExpertDomain } from '@/types'
 import { getHostname } from '@/lib/oer-platform'
 
-// The Members page as it exists today, moved out of CoordinatorDashboard so the
-// dashboard can read from the coordinator API contract while this section keeps
-// its own Supabase query. Part 8 (#42) replaces it with the contract's
-// `Dashboard.reviewers` and `listHomeReviewerWork()`. This file must not import
-// `@/lib/coordinator`.
+// The Members page as it existed before the contract, moved out of
+// CoordinatorDashboard so the dashboard can read from the coordinator API
+// contract while this section keeps its own Supabase query. Part 8 (#42) shows
+// the contract's reviewers and their work for other colleges in MembersTables;
+// this file is kept for the "Submitted domains" table, which the contract does
+// not carry (`sections={['domains']}`), and for the full page where nothing
+// else is available. This file must not import the coordinator contract.
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export async function MembersSection() {
+export type MembersSectionPart = 'members' | 'domains'
+
+export async function MembersSection({ sections = ['members', 'domains'] }: { sections?: MembersSectionPart[] } = {}) {
   const supabase = await createClient()
   let data: Awaited<ReturnType<typeof getCoordinatorDashboardData>>
   try {
@@ -43,7 +47,7 @@ export async function MembersSection() {
 
   return (
     <section>
-      {members.length === 0 ? (
+      {!sections.includes('members') ? null : members.length === 0 ? (
         <div className="rounded-xl border-2 border-dashed border-slate-200 py-10 text-center">
           <p className="text-sm text-slate-500">No other members found for {institution}.</p>
         </div>
@@ -124,8 +128,9 @@ export async function MembersSection() {
         </div>
       )}
 
-      <h2 className="mt-10 mb-1 text-heading-md font-semibold font-heading text-text-primary">Submitted domains</h2>
-      <p className="text-body-md text-text-secondary mb-4">Every site your members have submitted OER from.</p>
+      {sections.includes('domains') && <>
+      <h2 className={`${sections.includes('members') ? 'mt-10' : ''} font-heading text-title-lg text-text-primary`}>Submitted domains</h2>
+      <p className="mt-1 mb-4 text-body-sm text-text-secondary">Every site your members have submitted OER from.</p>
       {domains.length === 0 ? (
         <div className="rounded-xl border-2 border-dashed border-slate-200 py-10 text-center">
           <p className="text-sm text-slate-500">No OER URLs submitted yet.</p>
@@ -154,6 +159,7 @@ export async function MembersSection() {
           </table>
         </div>
       )}
+      </>}
     </section>
   )
 }

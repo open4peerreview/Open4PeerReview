@@ -4,6 +4,7 @@ import { TABS, type CycleEvent, type Result, type Tab } from '@/lib/coordinator/
 import { CoordinatorDashboardClient } from './CoordinatorDashboardClient'
 import { LegacyCoordinatorDashboard } from './LegacyCoordinatorDashboard'
 import { MembersSection } from './MembersSection'
+import { MembersTables } from './MembersTables'
 
 // Coordinator Dashboard R1, Part 1 (#39): the dashboard on the API contract.
 // Data comes only from getCoordinatorApi(), called here on the server. This file
@@ -47,7 +48,11 @@ export async function CoordinatorDashboard({ tab, book, college }: CoordinatorDa
   }
 
   const openBook = book && dashboard.data.books.some(b => b.id === book) ? book : null
-  const initialHistory: Result<CycleEvent[]> | null = openBook ? await api.getHistory(openBook) : null
+  const [initialHistory, homeWork] = await Promise.all([
+    openBook ? api.getHistory(openBook) : Promise.resolve<Result<CycleEvent[]> | null>(null),
+    // Part 8 (ST-16): this college's reviewers working for other colleges.
+    api.listHomeReviewerWork(college || undefined),
+  ])
 
   return (
     <CoordinatorDashboardClient
@@ -57,7 +62,16 @@ export async function CoordinatorDashboard({ tab, book, college }: CoordinatorDa
       initialTab={isTab(tab) ? tab : 'need-assignment'}
       initialBookId={openBook}
       initialHistory={initialHistory}
-      membersTable={<MembersSection />}
+      membersTable={
+        <MembersTables
+          institution={dashboard.data.institution}
+          reviewers={dashboard.data.reviewers}
+          rubrics={dashboard.data.rubrics}
+          homeWork={homeWork}
+          today={new Date().toISOString().slice(0, 10)}
+          domains={<MembersSection sections={['domains']} />}
+        />
+      }
     />
   )
 }

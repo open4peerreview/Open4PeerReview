@@ -11,13 +11,14 @@ Source layout:
 ```
 extension/
   manifest.json          ← MV3 manifest
-  build.mjs              ← esbuild build script (also injects OERHUB_URL)
-  package.mjs            ← zips dist/ → dist.zip (uses `archiver`)
+  build.mjs              ← esbuild build script (also injects per-env site/Supabase URL + key)
+  package.mjs            ← zips dist/ → open4-peer-review-extension.zip (uses `archiver`)
   extensioninstall.txt   ← dev load notes
   src/
     background.ts        ← MV3 service worker (auth, Supabase REST, screenshots)
     content.ts           ← injected review UI + text anchoring (large)
     dashboard.ts         ← runs on the web app; forwards the session to background
+    allowedHosts.ts      ← single source of truth for which OER Hub origins count as "the platform"
     popup.ts / popup.html← toolbar popup
     types.ts             ← shared message-protocol types
     fonts/               ← Lato + Newsreader woff2 (inlined into content build)
@@ -34,7 +35,7 @@ extension/
   "permissions": ["activeTab", "tabs", "storage", "scripting", "webNavigation", "cookies"],
   "host_permissions": [
     "https://proton.oli.cmu.edu/*",
-    "https://annotation-platform-seven.vercel.app/*",
+    "https://open4-peer-review.vercel.app/*",
     "https://*.vercel.app/*",
     "http://localhost:3000/*",
     "<all_urls>"
@@ -42,7 +43,7 @@ extension/
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
     { "matches": ["https://proton.oli.cmu.edu/*"], "js": ["content.js"], "run_at": "document_idle" },
-    { "matches": ["https://annotation-platform-seven.vercel.app/*", "https://*.vercel.app/*", "http://localhost:3000/*"],
+    { "matches": ["https://open4-peer-review.vercel.app/*", "https://*.vercel.app/*", "http://localhost:3000/*"],
       "js": ["dashboard.js"], "run_at": "document_idle" }
   ],
   "action": { "default_popup": "popup.html", "default_title": "OER Review Console" }
@@ -91,65 +92,122 @@ independent of `next build`. `esbuild` is a devDependency.
 - `target: 'chrome120'`, `sourcemap: true`, `minify: false`.
 - `manifest.json` and `popup.html` are copied into `dist/`; woff2 fonts are
   inlined via esbuild's `dataurl` loader on the `content`/`popup` builds.
-- **`OERHUB_URL` is injected at build time** via an esbuild `define`, applied to
-  the `content.ts` build:
+- **The site URL and Supabase URL/anon key are injected at build time**, per
+  environment, via an esbuild `define`. `build.mjs` keeps an `ENV_CONFIGS` map
+  with one entry per environment (`dev`, `staging`, `production`), each
+  supplying `oerhubUrl`, `supabaseUrl`, and `supabaseAnonKey`; which entry is
+  used is selected by the `OERHUB_ENV` environment variable (unset/unrecognized
+  falls back to `production`):
   ```js
-  const isDev = process.env.OERHUB_ENV === 'dev';
-  const OERHUB_URL = isDev ? 'http://localhost:3000'
-                           : 'https://annotation-platform-seven.vercel.app';
+  const mode = ENV_CONFIGS[process.env.OERHUB_ENV] ? process.env.OERHUB_ENV : 'production';
+  const { oerhubUrl, supabaseUrl, supabaseAnonKey } = ENV_CONFIGS[mode];
   // …
-  define: { __OERHUB_URL__: JSON.stringify(OERHUB_URL) }
+  define: {
+    __SUPABASE_URL__: JSON.stringify(supabaseUrl),
+    __SUPABASE_ANON_KEY__: JSON.stringify(supabaseAnonKey),
+    __OERHUB_URL__: JSON.stringify(oerhubUrl),
+  }
   ```
-  `content.ts` consumes it as `declare const __OERHUB_URL__` /
-  `const OERHUB_URL = __OERHUB_URL__`.
+  `background.ts` consumes all three (`declare const __SUPABASE_URL__` /
+  `__SUPABASE_ANON_KEY__` / `__OERHUB_URL__`); `content.ts` consumes only
+  `__OERHUB_URL__`.
 
-  > Note: the `define` is applied only to the `content` bundle. If
-  > `background.ts`/`dashboard.ts` ever need `OERHUB_URL`, add the `define` to
-  > their builds too.
+### Build modes
+
+| Command | `OERHUB_ENV` | Site URL | Supabase project |
+| --- | --- | --- | --- |
+| `npm run build:ext:dev` | `dev` | `http://localhost:3000` | local Supabase CLI stack (well-known local anon key) |
+| `npm run build:ext:staging` | `staging` | `https://open4-peer-review-git-main-open4-peer-review.vercel.app` | "O4PR Staging" |
+| `npm run build:ext` (default) | unset → `production` | `https://open4-peer-review.vercel.app` | "O4PR Production" |
+
+`npm run watch:ext` / `watch:ext:dev` rebuild on change (dev mode). Pick the
+build command that matches whichever OER Hub deployment you're actually
+testing against — a `dev`-built extension talking to a `production`-built app
+(or vice versa) won't authenticate, since the Supabase project differs.
 
 Build/load for local dev:
 
 ```bash
-npm run build:ext:dev   # OERHUB_ENV=dev → OERHUB_URL=http://localhost:3000
+npm run build:ext:dev   # OERHUB_ENV=dev → localhost:3000 + local Supabase stack
 # chrome://extensions → enable Developer mode → "Load unpacked" → extension/dist
 ```
-
-`npm run watch:ext` / `watch:ext:dev` rebuild on change.
 
 ---
 
 ## Packaging & publishing
 
-Distribution is via the **Chrome Web Store** (the extension has a published
-privacy policy referencing its Web Store listing and data declarations).
+The extension has **never been approved or published on the Chrome Web
+Store** — submission is postponed. Testers install the packaged zip unpacked
+(see "Installing & updating (testers)" below); `PRIVACY.md` is written to
+also cover a future public Chrome Web Store release, but that release hasn't
+happened yet.
 
 Packaging is scripted:
 
 ```bash
-npm run package:ext     # build.mjs + package.mjs → extension/dist.zip
+npm run package:ext     # build.mjs + package.mjs → extension/open4-peer-review-extension.zip
 ```
 
 `extension/package.mjs` uses `archiver` to zip the **contents** of
 `extension/dist/` (entries at the archive root, not nested under `dist/`) into
-`extension/dist.zip`. **Neither `extension/dist/` nor `dist.zip` is committed** —
-both are generated (`npm run build:ext` / `npm run package:ext`) and gitignored.
-Per the README, `dist.zip` is regenerated fresh each time and shared directly
-(e.g. via Slack) with anyone who needs to install it.
+`extension/open4-peer-review-extension.zip`. **Neither `extension/dist/` nor
+the zip is committed** — both are generated (`npm run build:ext` /
+`npm run package:ext`) and gitignored.
 
-To publish a new version:
+Publishing a GitHub Release (tag `vMAJOR.MINOR.PATCH`, optionally with a
+pre-release suffix like `v1.0.0-rc.1`) runs `.github/workflows/release.yml`,
+which packages the extension (production build) and attaches the zip to the
+release as `open4-peer-review-extension.zip`. Pre-releases get the zip
+attached but don't touch the `production` branch; full releases also
+fast-forward `production` to the tagged commit. See
+[config-and-environment.md](config-and-environment.md) for the full branch →
+environment flow.
+
+To publish a new version for testers:
 
 1. Bump `version` in `extension/manifest.json`.
-2. `npm run package:ext` → `extension/dist.zip`.
-3. Upload the zip in the Chrome Web Store Developer Dashboard, update the store
-   listing / data-privacy declarations if data collection changed, and submit
-   for review.
+2. Tag and publish a GitHub Release — the release workflow builds and attaches
+   `open4-peer-review-extension.zip` automatically (see above). Testers pick
+   it up via the steps below; there's no separate manual zip/share step.
 
-> 📌 **Chrome Web Store account note.** Publishing requires access to the
-> project's Chrome Web Store **developer account** (the one that owns the
-> existing OER Review Console listing). This is a shared team credential, not a
-> personal account — coordinate with the project owner before submitting, and
-> keep the account/ownership details in the team's secret store rather than in
-> this repo.
+### If we submit to the Chrome Web Store later
+
+Not current practice — kept here so the steps exist when/if the team decides
+to submit:
+
+1. Upload the built zip in the Chrome Web Store Developer Dashboard.
+2. Write/update the store listing and data-privacy declarations to match
+   what the extension actually collects (see `PRIVACY.md`).
+3. Submit for review.
+
+> 📌 **Chrome Web Store account note.** Submitting requires a Chrome Web
+> Store **developer account** for the project — none exists yet, so this
+> would need to be created and owned as a shared team credential, not a
+> personal account. Decide and document ownership *before* the first
+> submission, since ownership of a published listing can't be casually moved
+> afterward; keep the account details in the team's secret store rather than
+> in this repo.
+
+---
+
+## Installing & updating (testers)
+
+Until the extension is published to the Chrome Web Store, testers load it as
+an unpacked extension, pointed at the production build:
+
+1. Download the latest zip:
+   https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/open4-peer-review-extension.zip
+2. Unzip it, replacing the old extracted folder if you're updating. Extracting
+   (on Windows, right-click → Extract All) creates a folder named
+   `open4-peer-review-extension` — that's the folder to load in
+   `chrome://extensions` and the one to replace when updating.
+3. In `chrome://extensions`, find "OER Review Console" and click **Reload**
+   (first-time install: enable Developer mode → "Load unpacked" → select the
+   unzipped folder instead).
+4. Sign in again if prompted.
+
+To update to a newer release, repeat steps 1–4 — downloading and unzipping
+over the existing folder is enough; Chrome picks up the change on reload.
 
 ---
 
@@ -165,40 +223,63 @@ permission warning.
 The extension only actually needs to run on:
 
 - **OLI Torus** — `proton.oli.cmu.edu` (content script), and
-- the **web app** origin (`annotation-platform-seven.vercel.app`, plus localhost
-  for dev) for the dashboard content script + cookie-based auth sync.
+- the **web app** origin (`open4-peer-review.vercel.app` in production, plus
+  the staging and localhost origins — see [config-and-environment.md](config-and-environment.md))
+  for the dashboard content script + cookie-based auth sync.
 
 **Recommendation:** drop `<all_urls>` (and ideally the wildcard
 `https://*.vercel.app/*`) from `host_permissions`, keeping only the explicit
 origins. The `content_scripts[].matches` entries are already scoped, so the
 `<all_urls>` grant is effectively redundant. The dashboard script already
-compensates for the `*.vercel.app` breadth with a runtime allow-list
-(`ALLOWED_PLATFORM_HOSTNAMES = ['annotation-platform-seven.vercel.app',
-'localhost']` plus a preview-deploy regex) — that guard is a good sign the
-manifest permission can be tightened to match.
+compensates for the `*.vercel.app` breadth with a runtime allow-list — see the
+next section — which is a good sign the manifest permission can be tightened
+to match.
+
+### Where allowed hosts are defined
+
+`extension/src/allowedHosts.ts` is the single source of truth for which OER
+Hub origins the extension treats as "the platform" at runtime (used by
+`content.ts`'s console-redirect guard and `dashboard.ts`'s auth-sync guard):
+
+```ts
+const ALLOWED_HOSTNAMES = ['open4-peer-review.vercel.app', 'localhost'];
+const PREVIEW_HOSTNAME_RE = /^open4-peer-review-[a-z0-9-]+-open4-peer-review\.vercel\.app$/;
+```
+
+The regex covers Vercel preview-deployment hostnames for this project/team
+(including the fixed staging URL, which matches the same pattern), so the
+extension doesn't need a hardcoded list of every preview URL. This file exists
+*because* the manifest's `*.vercel.app` host permission is necessarily broad —
+it narrows that down to our actual deployments at runtime. If this module is
+ever wrong, the content/dashboard scripts fire on every `*.vercel.app` site,
+not just ours — keep it in sync with `extension/build.mjs`'s `oerhubUrl`
+values whenever an environment's URL changes.
 
 ---
 
-## Console-redirect / domain coupling — update when the production domain changes
+## Console-redirect / domain coupling — update when an environment's domain changes
 
-Two places hardcode the production domain and **must be changed together** if the
-app is ever moved off `annotation-platform-seven.vercel.app` (custom domain, new
-Vercel project, etc.):
+The site URL for each environment lives in one place,
+`extension/build.mjs`'s `ENV_CONFIGS` map (see Build modes above) — change an
+environment's `oerhubUrl` there and rebuild with the matching
+`build:ext*` command. Two things inside the extension consume that single
+value, so they stay in sync automatically once the `ENV_CONFIGS` entry is
+correct:
 
 1. **The console-redirect target (`OERHUB_URL`).** The injected panel's
    "Open Console" link is built as
    `${OERHUB_URL}/review?document=<id>&review=<id>`, where `OERHUB_URL` comes
-   from the build-time `__OERHUB_URL__` define. Change the production value in
-   `extension/build.mjs` (the `OERHUB_URL` constant) and rebuild. The dev build
-   points it at `http://localhost:3000`.
+   from the build-time `__OERHUB_URL__` define.
 
 2. **The cookie-source domain in `background.ts`.** The auth sync reads the
-   Supabase session cookies from a hardcoded fallback origin
-   (`readSessionFromCookies('https://annotation-platform-seven.vercel.app')`,
-   ~L321). If the app domain changes, this URL — and the manifest
-   `host_permissions` / `content_scripts` entries for the dashboard sync — must
-   change too, or the extension will silently fail to pick up the reviewer's
-   session.
+   Supabase session cookies from `OERHUB_URL` as the fallback origin
+   (`readSessionFromCookies(OERHUB_URL)`) — no hardcoded domain.
+
+What does **not** update automatically, and must be changed by hand if the
+*production* domain changes: `manifest.json`'s `host_permissions` /
+`content_scripts` entries, and the hostname list in
+`extension/src/allowedHosts.ts` (see above) — neither reads from
+`build.mjs`.
 
 Also domain-coupled: the Torus navigation filters and detection
 (`{ hostContains: 'proton.oli.cmu.edu' }`, `if (!url.includes('proton.oli.cmu.edu'))`)
@@ -208,12 +289,17 @@ must track wherever Torus content is actually served.
 
 ## Other caveats
 
-- **Single Supabase project ref.** `background.ts` targets project
-  `nkcyjfuzmmkuavhmqyvu` (hardcoded `SUPABASE_URL` + anon key + `SUPABASE_REF`).
-  `dashboard.ts` does **not** hardcode any project ref — it scans `localStorage`
-  for any `sb-*-auth-token` key and forwards the session. (An earlier
-  conflicting second ref no longer exists.)
-- **Anon key committed in source.** `background.ts` embeds the Supabase anon JWT
-  as a literal. Anon keys are public by design (RLS is the real guard), so this
-  is low-severity, but prefer injecting it via a build-time `define` alongside
-  `__OERHUB_URL__` so key rotation doesn't require editing source.
+- **Three Supabase project refs, one per environment, injected at build
+  time.** `background.ts` derives `SUPABASE_REF` from `SUPABASE_URL`
+  (`new URL(SUPABASE_URL).hostname.split('.')[0]`), and `SUPABASE_URL` is the
+  build-time `__SUPABASE_URL__` define — not a hardcoded literal in
+  `background.ts` itself. The three project URLs/keys live in
+  `extension/build.mjs`'s `ENV_CONFIGS` (see Build modes above). `dashboard.ts`
+  doesn't need any of this — it scans `localStorage` for any
+  `sb-*-auth-token` key and forwards the session, independent of which
+  project is in play.
+- **Anon keys are committed in `build.mjs` source**, one per environment
+  (`supabaseAnonKey` in each `ENV_CONFIGS` entry). Anon keys are public by
+  design (RLS is the real guard), so this is low-severity — but it does mean
+  key rotation requires editing and redeploying `build.mjs`, not just an
+  environment variable.

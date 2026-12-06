@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(__dirname, 'dist');
-const OUT_ZIP = resolve(__dirname, 'dist.zip');
+const OUT_ZIP = resolve(__dirname, 'open4-peer-review-extension.zip');
 
 if (!existsSync(DIST)) {
   console.error(`✗ ${DIST} does not exist — run \`npm run build:ext\` first.`);

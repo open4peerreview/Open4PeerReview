@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(56);
+select plan(62);
 
 -- ── Tables and columns ───────────────────────────────────────
 
@@ -118,6 +118,13 @@ select throws_ok('select count(*) from public.reviewer_training', '42501', null,
 select throws_ok('select count(*) from public.districts', '42501', null,
   'a signed-in user cannot read districts');
 
+reset role;
+set local role anon;
+select throws_ok('select count(*) from public.access_grants', '42501', null,
+  'a signed-out client cannot read access_grants');
+reset role;
+set local role authenticated;
+
 -- ── documents: managing college is set by the database ──────
 
 select set_config('request.jwt.claims',
@@ -187,6 +194,41 @@ select throws_ok(
      values ('00000000-0000-0000-0000-0000000d0002', '00000000-0000-0000-0000-0000000b0001',
              '00000000-0000-0000-0000-0000000b0001', 'home_institution') $$,
   '23514', null, 'home-paid work needs the home approval recorded');
+
+-- ── Work created by the current assign and accept code ──────
+-- At this point coord (…b0001) is at Alpha College and author (…b0002) at Beta College.
+
+insert into public.document_assignments (id, document_id, reviewer_id, assigned_by)
+  values ('00000000-0000-0000-0000-0000000a0001', '00000000-0000-0000-0000-0000000d0001',
+          '00000000-0000-0000-0000-0000000b0002', '00000000-0000-0000-0000-0000000b0001');
+select is(
+  (select credit_institution_id from public.document_assignments where id = '00000000-0000-0000-0000-0000000a0001'),
+  '00000000-0000-0000-0000-0000000c0002'::uuid,
+  'a new assignment records the reviewer''s college');
+
+update public.users set institution = 'Alpha College' where id = '00000000-0000-0000-0000-0000000b0002';
+select is(
+  (select credit_institution_id from public.document_assignments where id = '00000000-0000-0000-0000-0000000a0001'),
+  '00000000-0000-0000-0000-0000000c0002'::uuid,
+  'the credited college stays when the reviewer changes college');
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-0000000b0002","role":"authenticated"}', true);
+select lives_ok(
+  $$ insert into public.document_acceptances (document_id, reviewer_id)
+     values ('00000000-0000-0000-0000-0000000d0001', auth.uid()) $$,
+  'a reviewer accepts with the current accept code');
+reset role;
+select isnt(
+  (select accepted_at from public.document_assignments where id = '00000000-0000-0000-0000-0000000a0001'),
+  null,
+  'accepting fills accepted_at on their assignment');
+select is(
+  (select declined_at from public.document_assignments
+    where document_id = '00000000-0000-0000-0000-0000000d0001' and invitee_email = 'new-reviewer@example.test'),
+  null,
+  'an invitee''s assignment is not auto-declined when someone else accepts');
 
 -- ── reviewer_training and coordinator_events ────────────────
 

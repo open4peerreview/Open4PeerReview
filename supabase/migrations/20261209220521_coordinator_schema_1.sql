@@ -199,6 +199,58 @@ alter table public.document_assignments
   add constraint document_assignments_home_approval
     check (paid_by is distinct from 'home_institution' or home_approval_confirmed_at is not null);
 
+-- Until step 2 replaces the current assign and accept code, these two keep the
+-- new columns filled for work created by that code.
+
+-- The reviewer's college when assigned. It never changes afterwards.
+create or replace function public.set_assignment_credit_institution()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  if new.credit_institution_id is null and new.reviewer_id is not null then
+    new.credit_institution_id := (
+      select u.institution_id from public.users u where u.id = new.reviewer_id
+    );
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.set_assignment_credit_institution() from public, anon, authenticated;
+
+create or replace trigger trg_set_assignment_credit_institution
+  before insert on public.document_assignments
+  for each row
+  execute function public.set_assignment_credit_institution();
+
+-- The current accept button writes document_acceptances (one row per book).
+-- Reviewers cannot update document_assignments, so this runs as the owner.
+create or replace function public.sync_assignment_accepted_at()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  update public.document_assignments
+     set accepted_at = new.created_at
+   where document_id = new.document_id
+     and reviewer_id = new.reviewer_id
+     and accepted_at is null;
+  return null;
+end;
+$$;
+
+revoke execute on function public.sync_assignment_accepted_at() from public, anon, authenticated;
+
+create or replace trigger trg_sync_assignment_accepted_at
+  after insert on public.document_acceptances
+  for each row
+  execute function public.sync_assignment_accepted_at();
+
 -- ── reviews ──────────────────────────────────────────────────
 -- reviews.created_at is when the row was pre-made at assignment, not when the
 -- reviewer began. started_at stays null for reviews begun before this.

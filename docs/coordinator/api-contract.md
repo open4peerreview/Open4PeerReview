@@ -1,6 +1,10 @@
 # Coordinator Dashboard API contract (R1)
 
-Build every coordinator, district and reviewer change on `getCoordinatorApi()`. It returns the real backend, where `getDashboard` and `acceptSubmission` are connected and the other functions return `NOT_IMPLEMENTED` until they are. Set `COORDINATOR_API=mock` in `.env.local` for sample data with the same functions and shapes.
+Build every coordinator, district and reviewer change on `getCoordinatorApi()`. `COORDINATOR_API` in `.env.local` picks what it returns, with the same functions and shapes:
+
+- `mock`: sample data. Start here.
+- `real`: the database. `getDashboard` and `acceptSubmission` are connected; the other functions return `NOT_IMPLEMENTED` until they are. Stays off on staging and production until every function is connected.
+- not set: every function returns `NOT_IMPLEMENTED`, so `/coordinator` shows the dashboard that exists today.
 
 | File | What it holds |
 |---|---|

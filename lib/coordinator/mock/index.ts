@@ -1,41 +1,15 @@
 // In-memory implementation of CoordinatorApi. It enforces the same rules the real backend must.
 import type { CoordinatorApi } from '../api'
-import {
-  LICENSES, PAYERS, TABS,
-  type AccessGrant, type ApiError, type Assignment, type AssignInput, type AssignmentState, type AttentionReason, type Book, type BookRubric,
-  type Compensation, type Contact, type CycleEvent, type DistrictOverview, type ErrorCode, type EventType, type Id, type InstitutionReviewer,
-  type MyAssignment, type Notice, type Page, type Person, type Result, type ReviewerCandidate, type RubricStatus, type Tab, type TrainingStatus,
-} from '../types'
-import { CC_LICENSE_LABELS, EXPERT_DOMAIN_LABELS, type ExpertDomain } from '@/types'
-import { createFixtures, MOCK_NOW, type MockAssignment, type MockDb, type MockDoc, type MockGrant, type MockUser } from './fixtures'
-
-const ENDED: AssignmentState[] = ['declined', 'removed', 'cancelled']
-const WORKING: AssignmentState[] = ['awaiting_acceptance', 'not_started', 'in_progress', 'returned']
-// Least advanced first. A rubric shows its least advanced reviewer.
-const STATUS_OF: [AssignmentState[], RubricStatus][] = [
-  [['awaiting_acceptance', 'not_started'], 'assigned'], [['in_progress', 'returned'], 'under-review'],
-  [['submitted'], 'review-submitted'], [['released'], 'feedback-ready'],
-]
-export const INACTIVE_DAYS = 7
-
-class Fail extends Error {
-  constructor(readonly error: ApiError) { super(error.message) }
-}
-const fail = (code: ErrorCode, message: string, more: Partial<ApiError> = {}): never => {
-  throw new Fail({ code, message, ...more })
-}
-const byName = <T extends { name: string }>(list: T[]) => [...list].sort((a, b) => a.name.localeCompare(b.name))
-/** Stored emails have no spaces; typed ones can. */
-const same = (stored: string, typed: string) => stored.toLowerCase() === typed.trim().toLowerCase()
-// Stored values are a known key or free text. People see the label.
-const label = (v: string) => EXPERT_DOMAIN_LABELS[v as ExpertDomain] ?? v
-const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim())
+import { LICENSES, PAYERS, type AssignInput, type AssignmentState, type Compensation, type CycleEvent, type EventType, type Id, type Notice, type Result, type ReviewerCandidate } from '../types'
+import { createViews, fail, Fail, byName, same, label, isEmail, WORKING } from '../views'
+import { createFixtures, MOCK_NOW } from './fixtures'
+import type { ModelAssignment, ModelData, ModelDoc } from '../model'
 
 export interface MockOptions {
   /** Signed-in user id, or null for signed out. */
   userId?: Id | null
   now?: () => string
-  db?: MockDb
+  db?: ModelData
   /** Makes every automatic email fail, to exercise notices. */
   emailFails?: boolean
 }
@@ -60,174 +34,15 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
     if (options.emailFails) notices.push({ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' })
   }
 
-  // ── Lookups and permissions ──
-  const me = (): MockUser => db.users.find((u) => u.id === userId) ?? fail('NOT_AUTHENTICATED', 'Please sign in.')
-  const userOf = (id: Id | null) => db.users.find((u) => u.id === id) ?? null
-  const inst = (id: Id | null) => {
-    const i = db.institutions.find((x) => x.id === id)
-    return i ? { id: i.id, name: i.name } : null
-  }
-  const myGrants = () => { const u = me(); return db.grants.filter((g) => g.userId === u.id && !g.revokedAt) }
-  const canManage = (institutionId: Id) => {
-    const college = db.institutions.find((i) => i.id === institutionId)
-    return myGrants().some((g) => g.institutionId === institutionId || (g.districtId !== null && g.districtId === college?.districtId))
-  }
-  const manageable = () => byName(db.institutions.filter((i) => canManage(i.id)))
-  const requireCollege = (institutionId?: Id) => {
-    const list = manageable()
-    if (list.length === 0) fail('FORBIDDEN', 'You do not have coordinator access.')
-    const id = institutionId ?? list.find((i) => i.id === me().institutionId)?.id ?? list[0].id
-    if (!list.some((i) => i.id === id)) fail('FORBIDDEN', 'You do not have access to this college.')
-    return id
-  }
-  const myDistrict = () => {
-    const id = myGrants().find((g) => g.districtId)?.districtId
-    return db.districts.find((d) => d.id === id) ?? fail('FORBIDDEN', 'Only a district account can do this.')
-  }
-  const rubric = (id: Id) => {
-    const r = db.rubrics.find((x) => x.id === id) ?? fail('NOT_FOUND', 'Rubric not found.')
-    return { id: r.id, title: r.title }
-  }
-  const person = (u: MockUser): Person => ({ id: u.id, name: u.name, email: u.email, institution: inst(u.institutionId) })
-  const managed = (docId: Id): MockDoc => {
-    me()
-    const d = db.docs.find((x) => x.id === docId) ?? fail('NOT_FOUND', 'Book not found.')
-    if (!canManage(d.managingId)) fail('FORBIDDEN', 'Another college manages this book.')
-    return d
-  }
-  const managedOpen = (docId: Id) => {
-    const d = managed(docId)
-    if (d.closedAt) fail('CONFLICT', 'This cycle is closed.')
-    return d
-  }
-  const managedActive = (docId: Id) => {
-    const d = managedOpen(docId)
-    if (!d.acceptedAt) fail('CONFLICT', 'Accept the submission first.')
-    return d
-  }
-  const assignmentById = (id: Id): MockAssignment => db.assignments.find((a) => a.id === id) ?? fail('NOT_FOUND', 'Assignment not found.')
-  const assignmentOfReview = (id: Id): MockAssignment => db.assignments.find((a) => a.reviewId === id) ?? fail('NOT_FOUND', 'Review not found.')
+  const {
+    me, userOf, inst, myGrants, canManage, manageable, requireCollege, myDistrict, rubric, person, managed, managedOpen, managedActive, assignmentById, assignmentOfReview, trainingOf, rubricsByTitle, institutionReviewer, contact, isCurrent, ofRubric, book, booksOf, overview, myView, mine, myWaiting,
+  } = createViews(db, { userId, now })
+
   const event = (docId: Id, type: EventType, a: { rubricId: Id; reviewer?: { name: string } } | null = null, change: CycleEvent['change'] = null) =>
     db.events.push({ id: nextId('ev'), docId, at: now(), actorName: me().name, type, rubric: a ? rubric(a.rubricId) : null, reviewerName: a?.reviewer?.name ?? null, change })
 
-  // ── Views ──
-  const trainingOf = (reviewerId: Id | null, rubricId: Id): TrainingStatus => {
-    const on = (r: Id | null) => db.training.find((t) => reviewerId !== null && t.reviewerId === reviewerId && t.rubricId === r)?.completedOn ?? null
-    return { hubCompletedOn: on(null), rubricCompletedOn: on(rubricId) }
-  }
-  const rubricsByTitle = () => db.rubrics.map((r) => rubric(r.id)).sort((a, b) => a.title.localeCompare(b.title))
-  const institutionReviewer = (u: MockUser): InstitutionReviewer => ({
-    person: person(u), hubCompletedOn: trainingOf(u.id, '').hubCompletedOn,
-    rubrics: rubricsByTitle().map((r) => ({ rubric: r, completedOn: trainingOf(u.id, r.id).rubricCompletedOn })),
-  })
-  const contact = (r: MockAssignment['reviewer']): Contact => ({ userId: r.userId, name: r.name, email: r.email, institution: inst(r.institutionId) })
-  const pagesView = (d: MockDoc, urls: string[] | null): Page[] | null => urls && urls.map((url) => d.pages.find((p) => p.url === url) ?? { url, title: null })
-  const isCurrent = (a: MockAssignment) => !ENDED.includes(a.state)
-  const attentionOf = (a: MockAssignment, d: MockDoc): AttentionReason[] => {
-    if (d.closedAt || !isCurrent(a)) return []
-    const out: AttentionReason[] = []
-    const working = WORKING.includes(a.state)
-    if (working && a.dueAt && a.dueAt < today()) out.push('overdue')
-    const since = a.progress?.lastActivityAt ?? a.assignedAt
-    if (working && Date.parse(now()) - Date.parse(since) >= INACTIVE_DAYS * 86_400_000) out.push('inactive')
-    if (a.state === 'submitted') out.push('to_screen')
-    return out
-  }
-  const assignmentView = (a: MockAssignment, d: MockDoc): Assignment => ({
-    assignmentId: a.id, reviewer: contact(a.reviewer), creditInstitution: inst(a.creditId), compensation: a.compensation,
-    training: trainingOf(a.reviewer.userId, a.rubricId), state: a.state, pages: pagesView(d, a.pages), dueAt: a.dueAt, attention: attentionOf(a, d),
-    timeline: { assignedAt: a.assignedAt, acceptedAt: a.acceptedAt, startedAt: a.startedAt, submittedAt: a.submittedAt, releasedAt: a.releasedAt, endedAt: a.endedAt },
-    declineNote: a.declineNote, returnCount: a.returnCount, returnNote: a.state === 'returned' ? a.returnNote : null, progress: a.progress,
-    reviewId: a.state === 'submitted' || a.state === 'released' ? a.reviewId : null,
-  })
-  const ofRubric = (d: MockDoc, rubricId: Id) => db.assignments.filter((a) => a.docId === d.id && a.rubricId === rubricId)
-  const rubricStatus = (d: MockDoc, current: MockAssignment[]): RubricStatus => {
-    if (current.length === 0) return 'unassigned'
-    const status = STATUS_OF.find(([states]) => current.some((a) => states.includes(a.state)))![1]
-    return status === 'feedback-ready' && d.published ? 'published' : status
-  }
-  const bookRubric = (d: MockDoc, rubricId: Id): BookRubric => {
-    const all = ofRubric(d, rubricId), current = all.filter(isCurrent)
-    const covered = (p: Page) => current.some((a) => a.pages === null || a.pages.includes(p.url))
-    const ask = db.asks.filter((x) => x.docId === d.id && x.rubricId === rubricId).at(-1)
-    return {
-      rubricId, rubricTitle: rubric(rubricId).title, status: rubricStatus(d, current),
-      assignments: current.map((a) => assignmentView(a, d)),
-      pastAssignments: all.filter((a) => !isCurrent(a)).sort((x, y) => y.endedAt!.localeCompare(x.endedAt!)).map((a) => assignmentView(a, d)),
-      uncoveredPages: current.length === 0 ? [] : d.pages.filter((p) => !covered(p)),
-      lastAsk: ask ? { pages: ask.pages, dueAt: ask.dueAt, askedAt: ask.askedAt } : null,
-    }
-  }
-  const tabsOf = (d: MockDoc, rubrics: BookRubric[]): Tab[] => {
-    if (d.closedAt) return ['closed']
-    if (!d.acceptedAt) return ['need-assignment']
-    const states = rubrics.flatMap((r) => r.assignments.map((a) => a.state))
-    const open = rubrics.some((r) => r.status === 'unassigned')
-    const belongs: Record<Tab, boolean> = {
-      'need-assignment': open,
-      'under-review': states.some((s) => WORKING.includes(s)),
-      'need-approval': states.includes('submitted'),
-      'approved': !open && states.every((s) => s === 'released'),
-      'closed': false,
-    }
-    return TABS.filter((t) => belongs[t])
-  }
-  const authorOf = (d: MockDoc): Contact => {
-    const u = userOf(d.authorId)!
-    if (d.authorEmail && !same(u.email, d.authorEmail)) return { userId: null, name: d.authors, email: d.authorEmail, institution: null }
-    return { userId: u.id, name: u.name, email: u.email, institution: inst(u.institutionId) }
-  }
-  const book = (d: MockDoc): Book => {
-    const rubrics = d.rubricIds.map((id) => bookRubric(d, id)).sort((a, b) => a.rubricTitle.localeCompare(b.rubricTitle))
-    const attention = new Set<AttentionReason>(rubrics.flatMap((r) => r.assignments.flatMap((a) => a.attention)))
-    if (!d.closedAt && !d.acceptedAt) attention.add('to_accept')
-    if (!d.closedAt && d.acceptedAt && rubrics.some((r) => r.status === 'unassigned')) attention.add('unassigned')
-    const author = authorOf(d)
-    return {
-      id: d.id, title: d.title, platform: d.platform, authors: d.authors,
-      discipline: label(d.subjectMatter), ccLicense: CC_LICENSE_LABELS[d.license],
-      submittedAt: d.submittedAt, publicReview: d.publicReview, rubrics, fileType: d.fileType, author,
-      submittedBy: author.userId === d.submittedById ? null : person(userOf(d.submittedById)!),
-      pages: d.pages, acceptedAt: d.acceptedAt, closedAt: d.closedAt, tabs: tabsOf(d, rubrics), attention: [...attention],
-    }
-  }
-  const booksOf = (institutionId: Id) => db.docs.filter((d) => d.managingId === institutionId)
-    .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)).map(book)
-  const grantView = (g: MockGrant): AccessGrant => ({ grantId: g.id, person: person(userOf(g.userId)!), grantedAt: g.grantedAt, grantedByName: userOf(g.grantedById)?.name ?? null })
-  const overview = (): DistrictOverview => {
-    const district = myDistrict()
-    const active = db.grants.filter((g) => !g.revokedAt)
-    return {
-      district,
-      colleges: byName(db.institutions.filter((i) => i.districtId === district.id)).map((i) => {
-        const books = booksOf(i.id)
-        return {
-          institution: inst(i.id)!,
-          bookCounts: Object.fromEntries(TABS.map((t) => [t, books.filter((b) => b.tabs.includes(t)).length])) as Record<Tab, number>,
-          overdueCount: books.flatMap((b) => b.rubrics.flatMap((r) => r.assignments)).filter((a) => a.attention.includes('overdue')).length,
-          coordinators: active.filter((g) => g.institutionId === i.id).map(grantView),
-        }
-      }),
-      admins: active.filter((g) => g.districtId === district.id).map(grantView),
-    }
-  }
-  const myView = (a: MockAssignment): MyAssignment => {
-    const d = db.docs.find((x) => x.id === a.docId)!
-    return {
-      assignmentId: a.id, documentId: d.id, rubric: rubric(a.rubricId), pages: pagesView(d, a.pages), dueAt: a.dueAt, state: a.state,
-      managingInstitution: inst(d.managingId)!, returnNote: a.state === 'returned' ? a.returnNote : null,
-      reviewId: a.state === 'awaiting_acceptance' ? null : a.reviewId,
-      canEdit: !d.closedAt && ['not_started', 'in_progress', 'returned'].includes(a.state),
-    }
-  }
-  const mine = () => { const u = me(); return db.assignments.filter((a) => a.reviewer.userId === u.id && isCurrent(a)) }
-  const myWaiting = (docId: Id) => {
-    const list = mine().filter((a) => a.docId === docId && a.state === 'awaiting_acceptance')
-    return list.length ? list : fail('CONFLICT', 'There is nothing to answer here.')
-  }
-
   // ── Rules ──
-  const checkPages = (d: MockDoc, pages: string[] | null) => {
+  const checkPages = (d: ModelDoc, pages: string[] | null) => {
     if (pages === null) return
     if (d.pages.length === 0) fail('VALIDATION', 'Pages cannot be chosen for this book.', { field: 'pages' })
     if (pages.length === 0 || pages.some((u) => !d.pages.some((p) => p.url === u))) fail('VALIDATION', 'Choose at least one page of this book.', { field: 'pages' })
@@ -235,8 +50,8 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
   const checkDay = (dueAt: string | null) => {
     if (dueAt !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(dueAt) || dueAt < today())) fail('VALIDATION', 'Choose today or a later date.', { field: 'dueAt' })
   }
-  const isAuthor = (d: MockDoc, u: { id: Id | null; email: string }) => d.authorEmail ? same(d.authorEmail, u.email) : u.id === d.authorId
-  const resolve = (d: MockDoc, r: AssignInput['reviewer']): MockAssignment['reviewer'] => {
+  const isAuthor = (d: ModelDoc, u: { id: Id | null; email: string }) => d.authorEmail ? same(d.authorEmail, u.email) : u.id === d.authorId
+  const resolve = (d: ModelDoc, r: AssignInput['reviewer']): ModelAssignment['reviewer'] => {
     if ('userId' in r) {
       const u = userOf(r.userId) ?? fail('NOT_FOUND', 'Person not found.')
       if (!u.roles.includes('reviewer')) fail('VALIDATION', 'This person is not a reviewer.', { field: 'reviewer' })
@@ -250,20 +65,20 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
     return { userId: null, name: r.name.trim(), email: r.email.trim(), institutionId: r.institutionId }
   }
   // A declined person can be asked again. A locked draft cannot be replaced.
-  const hasReview = (d: MockDoc, rubricId: Id, r: { userId: Id | null; email: string }) => ofRubric(d, rubricId).some((a) =>
+  const hasReview = (d: ModelDoc, rubricId: Id, r: { userId: Id | null; email: string }) => ofRubric(d, rubricId).some((a) =>
     same(a.reviewer.email, r.email) && (isCurrent(a) || (a.state !== 'declined' && a.progress !== null)))
-  const compensation = (d: MockDoc, institutionId: Id | null, c: AssignInput['compensation']): Compensation | null => {
+  const compensation = (d: ModelDoc, institutionId: Id | null, c: AssignInput['compensation']): Compensation | null => {
     if (institutionId === d.managingId) return null
     if (!c || !PAYERS.includes(c.paidBy)) return fail('VALIDATION', 'Choose who pays.', { field: 'paidBy' })
     if (c.paidBy !== 'home_institution') return { paidBy: c.paidBy, homeApproval: null }
     if (!c.homeApprovalConfirmed) fail('VALIDATION', 'Confirm that the home institution approved.', { field: 'homeApprovalConfirmed' })
     return { paidBy: c.paidBy, homeApproval: { confirmedAt: now(), confirmedByName: me().name } }
   }
-  const addAssignment = (d: MockDoc, rubricId: Id, pages: string[] | null, dueAt: string | null, who: AssignInput['reviewer'], pay: AssignInput['compensation']) => {
+  const addAssignment = (d: ModelDoc, rubricId: Id, pages: string[] | null, dueAt: string | null, who: AssignInput['reviewer'], pay: AssignInput['compensation']) => {
     const reviewer = resolve(d, who)
     if (hasReview(d, rubricId, reviewer)) fail('CONFLICT', 'This person already has, or had, a review for this rubric.')
     const paid = compensation(d, reviewer.institutionId, pay)
-    const a: MockAssignment = {
+    const a: ModelAssignment = {
       id: nextId('as'), docId: d.id, rubricId, pages, dueAt, reviewer, creditId: reviewer.institutionId, compensation: paid, state: 'awaiting_acceptance',
       assignedAt: now(), acceptedAt: null, startedAt: null, submittedAt: null, releasedAt: null, endedAt: null,
       declineNote: null, returnCount: 0, returnNote: null, reviewId: nextId('review'), progress: null,
@@ -271,8 +86,8 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
     db.assignments.push(a)
     return a
   }
-  const end = (a: MockAssignment, state: 'removed' | 'cancelled' | 'declined') => { a.state = state; a.endedAt = now() }
-  const currentOrFail = (a: MockAssignment, states: AssignmentState[], message: string) => { if (!states.includes(a.state)) fail('CONFLICT', message) }
+  const end = (a: ModelAssignment, state: 'removed' | 'cancelled' | 'declined') => { a.state = state; a.endedAt = now() }
+  const currentOrFail = (a: ModelAssignment, states: AssignmentState[], message: string) => { if (!states.includes(a.state)) fail('CONFLICT', message) }
 
   return {
     // ── Coordinator and district: read ──
@@ -349,7 +164,7 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
     updateSubmission: (documentId, changes) => run(() => {
       const d = managedOpen(documentId)
       const text = (value: string, field: string) => value.trim() || fail('VALIDATION', 'This cannot be empty.', { field })
-      const next: Partial<MockDoc> = {}
+      const next: Partial<ModelDoc> = {}
       if (changes.title !== undefined) next.title = text(changes.title, 'title')
       if (changes.authors !== undefined) next.authors = text(changes.authors, 'authors')
       if (changes.subjectMatter !== undefined) next.subjectMatter = text(changes.subjectMatter, 'subjectMatter')
@@ -369,7 +184,7 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
         next.rubricIds = ids
       }
       const show = (v: unknown) => v === null || v === undefined ? null : Array.isArray(v) ? v.map((x) => typeof x === 'string' ? rubric(x).title : '').join(', ') : String(v)
-      for (const key of Object.keys(next).filter((k) => k !== 'pages') as (keyof MockDoc)[]) {
+      for (const key of Object.keys(next).filter((k) => k !== 'pages') as (keyof ModelDoc)[]) {
         const from = show(d[key]), to = show(next[key])
         if (from !== to) event(d.id, 'submission_edited', null, { field: key, from, to })
       }

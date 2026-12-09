@@ -133,15 +133,23 @@ facts as (
       on rv.document_id = x.document_id and rv.reviewer_id = x.reviewer_id and rv.rubric_id = x.rubric
     left join public.review_declines old_decline
       on old_decline.document_id = x.document_id and old_decline.reviewer_id = x.reviewer_id
-    -- Rated criteria skip empty rows. One criterion can hold several levels.
+    -- Rated criteria skip empty rows. A criterion saved on two rows counts once,
+    -- as last saved. One criterion can hold several levels.
     left join lateral (
-      select count(distinct s.rubric_item_id)::int as rated,
+      select count(*)::int as rated,
              sum(lv.dnm)::int as dnm, sum(lv.exm)::int as exm, sum(lv.exc)::int as exc,
              (count(*) filter (where nullif(btrim(s.comment), '') is not null))::int as old_comments,
              max(s.updated_at) as last
-        from public.review_scores s
-        join public.reviews r2 on r2.id = s.review_id
-        join public.rubric_items ri on ri.id = s.rubric_item_id
+        from (
+          select distinct on (s.rubric_item_id) s.*
+            from public.review_scores s
+            join public.reviews r2 on r2.id = s.review_id
+            join public.rubric_items ri on ri.id = s.rubric_item_id
+           where r2.document_id = x.document_id and r2.reviewer_id = x.reviewer_id
+             and ri.rubric_id = x.rubric
+             and (cardinality(s.criterion_scores) > 0 or s.score is not null)
+           order by s.rubric_item_id, s.updated_at desc, s.id
+        ) s
         cross join lateral (
           select count(*) filter (where v = 'does_not_meet') as dnm,
                  count(*) filter (where v = 'exemplifies') as exm,
@@ -149,9 +157,6 @@ facts as (
             from unnest(case when cardinality(s.criterion_scores) > 0 then s.criterion_scores
                              else array[s.score] end) as v
         ) lv
-       where r2.document_id = x.document_id and r2.reviewer_id = x.reviewer_id
-         and ri.rubric_id = x.rubric
-         and (cardinality(s.criterion_scores) > 0 or s.score is not null)
     ) sc on true
     left join lateral (
       select count(*)::int as n, max(c.created_at) as last

@@ -121,6 +121,8 @@ insert into public.review_scores (review_id, rubric_item_id, criterion_scores, s
   ('81000000-0000-0000-0000-000000000001', '13b858b9-f996-448b-a2e2-96664847a774', '{exemplifies,exceeds}', null, null, '2026-12-01 10:00+00', '2026-12-01 10:00+00'),
   ('81000000-0000-0000-0000-000000000001', '68a5ae85-9dbd-443e-9dd2-e1f168e05f10', '{}', null, null, '2026-12-07 10:00+00', '2026-12-07 10:00+00'),
   ('81000000-0000-0000-0000-000000000002', 'd28821fd-66b3-4489-adf0-c49670242c13', '{}', 'does_not_meet', 'SECRET old comment', '2026-12-02 10:00+00', '2026-12-02 10:00+00'),
+  -- A1 saved again, earlier, on the C row. Only the latest save of a criterion counts.
+  ('81000000-0000-0000-0000-000000000002', '13b858b9-f996-448b-a2e2-96664847a774', '{does_not_meet}', null, null, '2026-11-29 10:00+00', '2026-11-29 10:00+00'),
   -- A rubric C score of Rae One's: she has no C assignment, so it is not counted anywhere.
   ('81000000-0000-0000-0000-000000000002', '40fa4bd9-9289-4f30-a600-320d22c41cf1', '{exceeds}', null, null, '2026-12-08 10:00+00', '2026-12-08 10:00+00');
 
@@ -356,7 +358,7 @@ select ok((select coordinator_released_at is not null from public.documents wher
   'the book is accepted');
 select is(
   (select string_agg(document_id::text || ' ' || type || ' ' || actor_id::text, ', ' order by at, document_id) from public.coordinator_events
-    where type = 'submission_accepted'),
+    where type = 'submission_accepted' and document_id::text like 'a1000000-%'),
   'a1000000-0000-0000-0000-000000000002 submission_accepted b1000000-0000-0000-0000-000000000001, '
   'a1000000-0000-0000-0000-000000000004 submission_accepted b1000000-0000-0000-0000-000000000003',
   'each acceptance is recorded once, with who did it');

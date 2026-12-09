@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(14);
 
 -- Throwaway accounts. handle_new_user() creates their public.users rows.
 insert into auth.users (id, email) values
@@ -63,16 +63,33 @@ select throws_ok(
   '42501', 'Only the team can make an account admin.',
   'a signed-in user cannot create their row as admin');
 
--- A signed-out client is refused too (RLS or the trigger, either way nothing changes).
+-- A signed-out client is refused too. RLS may skip the row or refuse it; either way nothing changes.
 reset role;
 set local role anon;
 select set_config('request.jwt.claims', '{"role":"anon"}', true);
-update public.users set role = 'admin' where id = '00000000-0000-0000-0000-00000000a002';
+do $$ begin
+  update public.users set role = 'admin' where id = '00000000-0000-0000-0000-00000000a002';
+exception when insufficient_privilege then null;
+end $$;
 reset role;
 select is(
   (select role::text from public.users where id = '00000000-0000-0000-0000-00000000a002'),
   'reviewer',
   'a signed-out client cannot change anyone''s role');
+
+-- Any database role outside the allowlist is refused, even one with full UPDATE rights.
+create role guard_tester;
+grant usage on schema public, extensions to guard_tester;
+grant select, update on public.users to guard_tester;
+grant guard_tester to current_user;
+set local role guard_tester;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000a002","role":"authenticated"}', true);
+select throws_ok(
+  $$ update public.users set role = 'author' where id = '00000000-0000-0000-0000-00000000a002' $$,
+  '42501', 'Only the team can change an account''s role.',
+  'a database role outside the allowlist cannot change role');
+reset role;
 
 -- The service role (server-side admin key) is allowed.
 set local role service_role;

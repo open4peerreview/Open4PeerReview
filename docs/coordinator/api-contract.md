@@ -3,7 +3,7 @@
 Build every coordinator, district and reviewer change on `getCoordinatorApi()`. `COORDINATOR_API` in `.env.local` picks what it returns, with the same functions and shapes:
 
 - `mock`: sample data. Start here.
-- `real`: the database. `getDashboard` and `acceptSubmission` are connected; the other functions return `NOT_IMPLEMENTED` until they are. Stays off on staging and production until every function is connected.
+- `real`: the database. `getDashboard`, `getHistory`, `searchReviewers`, `listHomeReviewerWork` and `acceptSubmission` are connected; the other functions return `NOT_IMPLEMENTED` until they are. Stays off on staging and production until every function is connected.
 - not set: every function returns `NOT_IMPLEMENTED`, so `/coordinator` shows the dashboard that exists today.
 
 | File | What it holds |

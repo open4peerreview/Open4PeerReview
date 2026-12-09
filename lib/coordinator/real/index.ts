@@ -48,10 +48,11 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     throw new Error('The coordinator dashboard could not load. Please try again.')
   }
 
-  const snapshot = async (institutionId: Id | null) => {
-    const s = await call<Snapshot>('coordinator_dashboard_snapshot', { p_institution_id: institutionId })
+  const read = async (fn: string, args: Record<string, unknown>) => {
+    const s = await call<Snapshot>(fn, args)
     return { ...s, views: createViews(s.data, { userId: s.userId, now }) }
   }
+  const snapshot = (institutionId: Id | null) => read('coordinator_dashboard_snapshot', { p_institution_id: institutionId })
 
   return {
     getDashboard: (institutionId) => run(async () => {
@@ -67,9 +68,24 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
       return s.views.book(s.views.managed(documentId))
     }),
 
-    getHistory: notImplemented,
-    searchReviewers: notImplemented,
-    listHomeReviewerWork: notImplemented,
+    getHistory: (documentId) => run(async () => {
+      if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      const s = await read('coordinator_book_history', { p_document_id: documentId })
+      return s.views.history(documentId)
+    }),
+
+    searchReviewers: (query) => run(async () => {
+      if (!UUID.test(query.documentId)) fail('NOT_FOUND', 'Book not found.')
+      const s = await read('coordinator_reviewer_search', { p_document_id: query.documentId })
+      return s.views.searchReviewers(query)
+    }),
+
+    listHomeReviewerWork: (institutionId) => run(async () => {
+      if (institutionId !== undefined && !UUID.test(institutionId)) fail('FORBIDDEN', 'You do not have access to this college.')
+      const s = await read('coordinator_home_reviewer_work', { p_institution_id: institutionId ?? null })
+      return s.views.homeReviewerWork(s.institutionId)
+    }),
+
     registerSubmission: notImplemented,
     updateSubmission: notImplemented,
     assignReviewer: notImplemented,

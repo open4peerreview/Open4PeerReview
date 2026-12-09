@@ -2,7 +2,7 @@
 // Shared by the sample-data API (mock/) and the real backend, so both return the same shapes
 // and derive statuses, tabs and attention the same way. Permissions here only scope the
 // snapshot; the database decides what the snapshot may contain.
-import { TABS, type AccessGrant, type ApiError, type Assignment, type AssignmentState, type AttentionReason, type Book, type BookRubric, type Contact, type Dashboard, type DistrictOverview, type ErrorCode, type Id, type InstitutionReviewer, type MyAssignment, type Page, type Person, type RubricStatus, type Tab, type TrainingStatus } from './types'
+import { TABS, type AccessGrant, type ApiError, type Assignment, type AssignmentState, type AttentionReason, type Book, type BookRubric, type Contact, type CycleEvent, type Dashboard, type DistrictOverview, type HomeReviewerWork, type ErrorCode, type Id, type InstitutionReviewer, type MyAssignment, type Page, type Person, type ReviewerCandidate, type ReviewerQuery, type RubricStatus, type Tab, type TrainingStatus } from './types'
 import { CC_LICENSE_LABELS, EXPERT_DOMAIN_LABELS, type ExpertDomain } from '@/types'
 import type { ModelAssignment, ModelData, ModelDoc, ModelGrant, ModelUser } from './model'
 
@@ -205,6 +205,53 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
       rubrics: rubricsByTitle(), allInstitutions: byName(db.institutions).map((i) => inst(i.id)!),
     }
   }
+  const isAuthor = (d: ModelDoc, u: { id: Id | null; email: string }) => d.authorEmail ? same(d.authorEmail, u.email) : u.id === d.authorId
+  // A declined person can be asked again. A locked draft cannot be replaced.
+  const hasReview = (d: ModelDoc, rubricId: Id, r: { userId: Id | null; email: string }) => ofRubric(d, rubricId).some((a) =>
+    same(a.reviewer.email, r.email) && (isCurrent(a) || (a.state !== 'declined' && a.progress !== null)))
+  /** getHistory: who did what on one book, newest first. */
+  const history = (documentId: Id): CycleEvent[] => {
+    const d = managed(documentId)
+    const received: CycleEvent = { id: `${d.id}-received`, at: d.submittedAt, actorName: userOf(d.submittedById)!.name, type: 'submission_received', rubric: null, reviewerName: null, change: null }
+    const saved = db.events.filter((e) => e.docId === d.id).map(({ docId: _docId, ...e }) => e)
+    return [received, ...saved].map((e, i) => ({ e, i })).sort((x, y) => y.e.at.localeCompare(x.e.at) || y.i - x.i).map((x) => x.e)
+  }
+  /** searchReviewers: candidates at every college for one rubric of one book, without its author. */
+  const searchReviewers = (query: ReviewerQuery): ReviewerCandidate[] => {
+    const d = managed(query.documentId)
+    if (!d.rubricIds.includes(query.rubricId)) fail('NOT_FOUND', 'This book does not use this rubric.')
+    const text = query.text?.trim().toLowerCase() ?? ''
+    return db.users
+      .filter((u) => u.roles.includes('reviewer') && !isAuthor(d, u))
+      .filter((u) => !text || [u.name, u.email, label(u.discipline ?? ''), ...u.expertise.map(label)].some((s) => s.toLowerCase().includes(text)))
+      .filter((u) => !query.discipline || [u.discipline ?? '', ...u.expertise].some((x) => label(x) === query.discipline))
+      .filter((u) => !query.specializationId || u.specializations.includes(query.specializationId))
+      .filter((u) => !query.institutionId || u.institutionId === query.institutionId)
+      .map((u): ReviewerCandidate => {
+        const work = db.assignments.filter((a) => a.reviewer.userId === u.id)
+        const active = work.filter((a) => WORKING.includes(a.state))
+        const done = work.filter((a) => a.state === 'released')
+        return {
+          person: person(u), reviewerType: u.reviewerType, primaryDiscipline: u.discipline && label(u.discipline), expertiseTags: u.expertise.map(label),
+          rubricSpecializations: u.specializations.map(rubric),
+          completedByRubric: rubricsByTitle().map((r) => ({ rubric: r, count: done.filter((a) => a.rubricId === r.id).length })).filter((x) => x.count > 0),
+          activeCount: active.length, nextDueAt: active.map((a) => a.dueAt).filter((x): x is string => x !== null).sort()[0] ?? null,
+          training: trainingOf(u.id, query.rubricId), isOwnInstitution: u.institutionId === d.managingId, alreadyOnRubric: hasReview(d, query.rubricId, { userId: u.id, email: u.email }),
+        }
+      })
+      .sort((a, b) => Number(b.isOwnInstitution) - Number(a.isOwnInstitution) || a.person.name.localeCompare(b.person.name))
+  }
+  /** listHomeReviewerWork: this college's reviewers working for other colleges. */
+  const homeReviewerWork = (institutionId?: Id): HomeReviewerWork[] => {
+    const id = requireCollege(institutionId)
+    return db.assignments.filter((a) => a.creditId === id && isCurrent(a)).flatMap((a) => {
+      const d = db.docs.find((x) => x.id === a.docId)!
+      return d.managingId === id ? [] : [{
+        assignmentId: a.id, reviewer: contact(a.reviewer), forInstitution: inst(d.managingId)!, resourceTitle: d.title, rubric: rubric(a.rubricId),
+        assignedAt: a.assignedAt, completedAt: a.releasedAt, compensation: a.compensation, training: trainingOf(a.reviewer.userId, a.rubricId),
+      }]
+    })
+  }
   const mine = () => { const u = me(); return db.assignments.filter((a) => a.reviewer.userId === u.id && isCurrent(a)) }
   const myWaiting = (docId: Id) => {
     const list = mine().filter((a) => a.docId === docId && a.state === 'awaiting_acceptance')
@@ -245,6 +292,11 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
     grantView,
     overview,
     dashboard,
+    isAuthor,
+    hasReview,
+    history,
+    searchReviewers,
+    homeReviewerWork,
     myView,
     mine,
     myWaiting,

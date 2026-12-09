@@ -67,9 +67,10 @@ as $$
    where url is not null;
 $$;
 
--- One college's data in the shape of ModelData (lib/coordinator/model.ts).
--- Only contract fields: never review text, notes, comments or annotation text.
-create or replace function public.coordinator_snapshot_data(p_user_id uuid, p_institution_id uuid)
+-- The assignments of some books in the shape of ModelAssignment, one per
+-- assignment and rubric. Includes progress numbers and notes: callers outside
+-- the managing college must project it down.
+create or replace function public.coordinator_assignments_json(p_doc_ids uuid[])
   returns jsonb
   language sql
   stable
@@ -77,10 +78,7 @@ create or replace function public.coordinator_snapshot_data(p_user_id uuid, p_in
 as $$
 with
 docs as (
-  select d.*
-    from public.documents d
-   where d.managing_institution_id = p_institution_id
-     and not d.is_draft
+  select d.id from public.documents d where d.id = any (p_doc_ids)
 ),
 -- One row per assignment and rubric. A row made before step 3 has no rubric:
 -- it covers each rubric the reviewer has a review for, or, before any review
@@ -205,68 +203,8 @@ staged as (
            else 'not_started'
          end as state
     from accepted a
-),
-people as (
-  select p_user_id as id
-  union select author_id from docs
-  union select submitted_by from docs where submitted_by is not null
-  union select u.id from public.users u
-         where u.institution_id = p_institution_id and 'reviewer' = any (u.roles)
-),
-trained as (
-  select id from people
-  union select reviewer_id from asg where reviewer_id is not null
 )
-select jsonb_build_object(
-  'districts', (
-    select coalesce(jsonb_agg(jsonb_build_object('id', ds.id, 'name', ds.name) order by ds.name), '[]')
-      from public.districts ds
-     where ds.id in (select g.district_id from public.access_grants g
-                      where g.user_id = p_user_id and g.revoked_at is null)),
-  'institutions', (
-    select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'districtId', i.district_id) order by i.name), '[]')
-      from public.institutions i),
-  'rubrics', (
-    select coalesce(jsonb_agg(jsonb_build_object(
-             'id', r.id, 'title', r.title,
-             'criteria', (select count(*) from public.rubric_items ri where ri.rubric_id = r.id))
-           order by r.title), '[]')
-      from public.rubrics r
-     where r.is_preset
-        or r.id in (select dr.rubric_id from public.document_rubrics dr
-                     join public.documents d on d.id = dr.document_id
-                    where d.id in (select id from docs) or (d.is_draft and d.author_id = p_user_id))),
-  'users', (
-    select coalesce(jsonb_agg(jsonb_build_object(
-             'id', u.id, 'name', coalesce(u.display_name, u.email), 'email', u.email,
-             'institutionId', u.institution_id, 'roles', to_jsonb(u.roles),
-             'reviewerType', null::text, 'discipline', null::text,
-             'expertise', '[]'::jsonb, 'specializations', '[]'::jsonb)
-           order by u.email), '[]')
-      from public.users u
-     where u.id in (select id from people)),
-  'docs', (
-    select coalesce(jsonb_agg(jsonb_build_object(
-             'id', d.id, 'title', d.title, 'platform', coalesce(d.platform, ''),
-             'fileType', case d.file_type when 'pdf' then 'pdf' when 'html' then 'html' end,
-             'authors', d.authors, 'subjectMatter', d.subject_matter,
-             'disclosure', d.third_party_content_disclosure, 'sourceUrl', d.source_url,
-             'license', d.creative_commons_license::text,
-             'pages', public.coordinator_pages(coalesce(d.source_url, d.file_url), d.pages),
-             'rubricIds', (select coalesce(jsonb_agg(dr.rubric_id order by dr.assigned_at, dr.rubric_id), '[]')
-                             from public.document_rubrics dr where dr.document_id = d.id),
-             'publicReview', coalesce(d.public_review, false),
-             'published', coalesce(d.report_status = 'published', false),
-             'authorId', d.author_id, 'authorEmail', d.author_email,
-             'submittedById', coalesce(d.submitted_by, d.author_id),
-             'managingId', d.managing_institution_id,
-             'submittedAt', public.coordinator_iso(d.created_at),
-             'acceptedAt', public.coordinator_iso(d.coordinator_released_at),
-             'closedAt', public.coordinator_iso(d.cycle_closed_at))
-           order by d.created_at desc, d.id), '[]')
-      from docs d),
-  'assignments', (
-    select coalesce(jsonb_agg(jsonb_build_object(
+select coalesce(jsonb_agg(jsonb_build_object(
              'id', case when s.legacy then s.id::text || ':' || s.rubric::text else s.id::text end,
              'docId', s.document_id, 'rubricId', s.rubric,
              'pages', to_jsonb(s.page_scope), 'dueAt', to_char(s.due_at, 'YYYY-MM-DD'),
@@ -305,7 +243,162 @@ select jsonb_build_object(
            order by s.created_at, s.id, s.rubric), '[]')
       from staged s
       left join public.users u on u.id = s.reviewer_id
-      left join public.users cu on cu.id = s.home_approval_confirmed_by),
+      left join public.users cu on cu.id = s.home_approval_confirmed_by;
+$$;
+
+-- People in the shape of ModelUser. Specializations keep only preset rubric
+-- ids; the profile stores whatever onboarding sent.
+create or replace function public.coordinator_users_json(p_ids uuid[])
+  returns jsonb
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', u.id, 'name', coalesce(u.display_name, u.email), 'email', u.email,
+           'institutionId', u.institution_id, 'roles', to_jsonb(u.roles),
+           'reviewerType', case when u.reviewer_type in ('academic_peer', 'industry_expert') then u.reviewer_type end,
+           'discipline', nullif(btrim(u.primary_discipline), ''),
+           'expertise', to_jsonb(coalesce(u.expertise_tags, '{}')),
+           'specializations', (select coalesce(jsonb_agg(r.id order by r.title, r.id), '[]')
+                                 from public.rubrics r
+                                where r.is_preset and r.id::text = any (u.rubric_specializations)))
+         order by u.email), '[]')
+    from public.users u
+   where u.id = any (p_ids);
+$$;
+
+-- Training records in the shape of ModelTraining.
+create or replace function public.coordinator_training_json(p_ids uuid[])
+  returns jsonb
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'reviewerId', t.user_id, 'rubricId', t.rubric_id, 'completedOn', to_char(t.completed_on, 'YYYY-MM-DD'))
+         order by t.user_id, t.rubric_id nulls first), '[]')
+    from public.reviewer_training t
+   where t.user_id = any (p_ids);
+$$;
+
+-- The signed-in caller, who must have a profile.
+create or replace function public.coordinator_caller()
+  returns uuid
+  language plpgsql
+  stable
+  set search_path = ''
+as $$
+declare
+  v_user uuid := auth.uid();
+begin
+  if v_user is null or not exists (select 1 from public.users where id = v_user) then
+    raise exception 'NOT_AUTHENTICATED' using detail = 'Please sign in.';
+  end if;
+  return v_user;
+end;
+$$;
+
+-- The college a read is for. Without one: the caller's own if they can manage
+-- it, otherwise the first they can manage, by name.
+create or replace function public.coordinator_college(p_user_id uuid, p_institution_id uuid)
+  returns uuid
+  language plpgsql
+  stable
+  set search_path = ''
+as $$
+declare
+  v_college uuid;
+begin
+  select i.id into v_college
+    from public.institutions i
+   where public.coordinator_can_manage(p_user_id, i.id)
+   order by i.id = (select u.institution_id from public.users u where u.id = p_user_id) desc nulls last, i.name, i.id
+   limit 1;
+
+  if v_college is null then
+    raise exception 'FORBIDDEN' using detail = 'You do not have coordinator access.';
+  end if;
+
+  if p_institution_id is not null then
+    if not public.coordinator_can_manage(p_user_id, p_institution_id) then
+      raise exception 'FORBIDDEN' using detail = 'You do not have access to this college.';
+    end if;
+    v_college := p_institution_id;
+  end if;
+
+  return v_college;
+end;
+$$;
+
+-- One college's data in the shape of ModelData (lib/coordinator/model.ts).
+-- Only contract fields: never review text, notes, comments or annotation text.
+create or replace function public.coordinator_snapshot_data(p_user_id uuid, p_institution_id uuid)
+  returns jsonb
+  language sql
+  stable
+  set search_path = ''
+as $$
+with
+docs as (
+  select d.*
+    from public.documents d
+   where d.managing_institution_id = p_institution_id
+     and not d.is_draft
+),
+people as (
+  select p_user_id as id
+  union select author_id from docs
+  union select submitted_by from docs where submitted_by is not null
+  union select u.id from public.users u
+         where u.institution_id = p_institution_id and 'reviewer' = any (u.roles)
+),
+trained as (
+  select id from people
+  union select a.reviewer_id from public.document_assignments a
+         where a.document_id in (select id from docs) and a.reviewer_id is not null
+)
+select jsonb_build_object(
+  'districts', (
+    select coalesce(jsonb_agg(jsonb_build_object('id', ds.id, 'name', ds.name) order by ds.name), '[]')
+      from public.districts ds
+     where ds.id in (select g.district_id from public.access_grants g
+                      where g.user_id = p_user_id and g.revoked_at is null)),
+  'institutions', (
+    select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'districtId', i.district_id) order by i.name), '[]')
+      from public.institutions i),
+  'rubrics', (
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'id', r.id, 'title', r.title,
+             'criteria', (select count(*) from public.rubric_items ri where ri.rubric_id = r.id))
+           order by r.title), '[]')
+      from public.rubrics r
+     where r.is_preset
+        or r.id in (select dr.rubric_id from public.document_rubrics dr
+                     join public.documents d on d.id = dr.document_id
+                    where d.id in (select id from docs) or (d.is_draft and d.author_id = p_user_id))),
+  'users', public.coordinator_users_json(array(select id from people)),
+  'docs', (
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'id', d.id, 'title', d.title, 'platform', coalesce(d.platform, ''),
+             'fileType', case d.file_type when 'pdf' then 'pdf' when 'html' then 'html' end,
+             'authors', d.authors, 'subjectMatter', d.subject_matter,
+             'disclosure', d.third_party_content_disclosure, 'sourceUrl', d.source_url,
+             'license', d.creative_commons_license::text,
+             'pages', public.coordinator_pages(coalesce(d.source_url, d.file_url), d.pages),
+             'rubricIds', (select coalesce(jsonb_agg(dr.rubric_id order by dr.assigned_at, dr.rubric_id), '[]')
+                             from public.document_rubrics dr where dr.document_id = d.id),
+             'publicReview', coalesce(d.public_review, false),
+             'published', coalesce(d.report_status = 'published', false),
+             'authorId', d.author_id, 'authorEmail', d.author_email,
+             'submittedById', coalesce(d.submitted_by, d.author_id),
+             'managingId', d.managing_institution_id,
+             'submittedAt', public.coordinator_iso(d.created_at),
+             'acceptedAt', public.coordinator_iso(d.coordinator_released_at),
+             'closedAt', public.coordinator_iso(d.cycle_closed_at))
+           order by d.created_at desc, d.id), '[]')
+      from docs d),
+  'assignments', public.coordinator_assignments_json(array(select id from docs)),
   'grants', (
     select coalesce(jsonb_agg(jsonb_build_object(
              'id', g.id, 'userId', g.user_id, 'institutionId', g.institution_id, 'districtId', g.district_id,
@@ -322,12 +415,7 @@ select jsonb_build_object(
            order by d.created_at desc, d.id), '[]')
       from public.documents d
      where d.is_draft and d.author_id = p_user_id),
-  'training', (
-    select coalesce(jsonb_agg(jsonb_build_object(
-             'reviewerId', t.user_id, 'rubricId', t.rubric_id, 'completedOn', to_char(t.completed_on, 'YYYY-MM-DD'))
-           order by t.user_id, t.rubric_id nulls first), '[]')
-      from public.reviewer_training t
-     where t.user_id in (select id from trained)),
+  'training', public.coordinator_training_json(array(select id from trained)),
   'asks', (
     select coalesce(jsonb_agg(jsonb_build_object(
              'docId', e.document_id, 'rubricId', e.rubric_id,
@@ -344,10 +432,13 @@ revoke execute on function public.coordinator_iso(timestamptz) from public, anon
 revoke execute on function public.coordinator_can_manage(uuid, uuid) from public, anon, authenticated;
 revoke execute on function public.coordinator_pages(text, jsonb) from public, anon, authenticated;
 revoke execute on function public.coordinator_snapshot_data(uuid, uuid) from public, anon, authenticated;
+revoke execute on function public.coordinator_assignments_json(uuid[]) from public, anon, authenticated;
+revoke execute on function public.coordinator_users_json(uuid[]) from public, anon, authenticated;
+revoke execute on function public.coordinator_training_json(uuid[]) from public, anon, authenticated;
+revoke execute on function public.coordinator_caller() from public, anon, authenticated;
+revoke execute on function public.coordinator_college(uuid, uuid) from public, anon, authenticated;
 
 -- ── getDashboard ─────────────────────────────────────────────
--- Without a college: the caller's own if they can manage it, otherwise the
--- first they can manage, by name.
 
 create or replace function public.coordinator_dashboard_snapshot(p_institution_id uuid default null)
   returns jsonb
@@ -357,30 +448,9 @@ create or replace function public.coordinator_dashboard_snapshot(p_institution_i
   set search_path = ''
 as $$
 declare
-  v_user    uuid := auth.uid();
-  v_college uuid;
+  v_user    uuid := public.coordinator_caller();
+  v_college uuid := public.coordinator_college(v_user, p_institution_id);
 begin
-  if v_user is null or not exists (select 1 from public.users where id = v_user) then
-    raise exception 'NOT_AUTHENTICATED' using detail = 'Please sign in.';
-  end if;
-
-  select i.id into v_college
-    from public.institutions i
-   where public.coordinator_can_manage(v_user, i.id)
-   order by i.id = (select u.institution_id from public.users u where u.id = v_user) desc nulls last, i.name, i.id
-   limit 1;
-
-  if v_college is null then
-    raise exception 'FORBIDDEN' using detail = 'You do not have coordinator access.';
-  end if;
-
-  if p_institution_id is not null then
-    if not public.coordinator_can_manage(v_user, p_institution_id) then
-      raise exception 'FORBIDDEN' using detail = 'You do not have access to this college.';
-    end if;
-    v_college := p_institution_id;
-  end if;
-
   return jsonb_build_object(
     'userId', v_user,
     'institutionId', v_college,
@@ -402,12 +472,9 @@ create or replace function public.coordinator_accept_submission(p_document_id uu
   set search_path = ''
 as $$
 declare
-  v_user uuid := auth.uid();
+  v_user uuid := public.coordinator_caller();
   v_doc  public.documents%rowtype;
 begin
-  if v_user is null or not exists (select 1 from public.users where id = v_user) then
-    raise exception 'NOT_AUTHENTICATED' using detail = 'Please sign in.';
-  end if;
 
   select * into v_doc
     from public.documents

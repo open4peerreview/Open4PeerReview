@@ -2,12 +2,17 @@
 --
 -- The "users: update own" policy lets a signed-in user update their own row,
 -- including this column. No app screen writes it: onboarding and settings only
--- write the `roles` array. This trigger refuses any change to `role` made by
--- a signed-in or signed-out client, and refuses creating a row as admin.
--- Changes made by the database owner, the service role, and SECURITY DEFINER
--- functions such as handle_new_user() still go through.
+-- write the `roles` array. This trigger refuses any change to `role`, and any
+-- new row created as admin, unless the write comes from the database owner or
+-- the service role (an allowlist, so any other database role is refused).
+-- SECURITY DEFINER functions owned by postgres, such as handle_new_user(),
+-- run as the owner and still go through.
 --
 -- Test: supabase/tests/database/users_role_guard.test.sql
+
+-- Creating the trigger briefly blocks writes to public.users. Give up rather
+-- than queue sign-ups behind a long wait.
+set local lock_timeout = '5s';
 
 create or replace function public.guard_users_role()
   returns trigger
@@ -15,7 +20,7 @@ create or replace function public.guard_users_role()
   set search_path = ''
 as $$
 begin
-  if current_user in ('authenticated', 'anon') then
+  if current_user not in ('postgres', 'supabase_admin', 'service_role') then
     if tg_op = 'INSERT' and new.role = 'admin' then
       raise exception 'Only the team can make an account admin.'
         using errcode = '42501';

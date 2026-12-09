@@ -22,6 +22,8 @@ export interface RubricAssignmentsProps {
   /** Accepting the book comes first; Assign stays hidden until then. */
   canAssign?: boolean
   readOnly?: boolean
+  /** Which reviewer actions to offer on each row. Default: all. */
+  available?: AssignmentAction[]
   now?: Date
 }
 
@@ -31,7 +33,7 @@ export interface RubricAssignmentsProps {
  * stepper row the card shows today, which cannot show several reviewers.
  */
 export function RubricAssignments({
-  rubric, managingInstitution, bookPages, onAssign, onAction, busy = {}, canAssign = true, readOnly = false, now,
+  rubric, managingInstitution, bookPages, onAssign, onAction, busy = {}, canAssign = true, readOnly = false, available, now,
 }: RubricAssignmentsProps) {
   const [showPast, setShowPast] = useState(false)
   const count = rubric.assignments.length
@@ -63,6 +65,7 @@ export function RubricAssignments({
               onAction={onAction}
               busyAction={busy[a.assignmentId] ?? null}
               readOnly={readOnly}
+              available={available}
               now={now}
             />
           ))}

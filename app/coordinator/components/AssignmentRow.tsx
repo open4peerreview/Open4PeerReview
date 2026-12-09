@@ -53,6 +53,8 @@ export interface AssignmentRowProps {
   busyAction?: AssignmentAction | null
   /** A closed book: everything readable, no actions. */
   readOnly?: boolean
+  /** Which of the state's actions to offer. Default: all. Parts of #39 wire them one at a time. */
+  available?: AssignmentAction[]
   now?: Date
   className?: string
 }
@@ -83,10 +85,10 @@ function TrainingItem({ label, on }: { label: string; on: string | null }) {
 }
 
 export function AssignmentRow({
-  assignment: a, managingInstitution, bookPageCount, onAction, busyAction = null, readOnly = false, now, className,
+  assignment: a, managingInstitution, bookPageCount, onAction, busyAction = null, readOnly = false, available, now, className,
 }: AssignmentRowProps) {
   const ended = ['declined', 'removed', 'cancelled'].includes(a.state)
-  const actions = readOnly ? [] : ACTIONS_BY_STATE[a.state]
+  const actions = readOnly ? [] : ACTIONS_BY_STATE[a.state].filter(x => !available || available.includes(x))
   const [primary, secondary, ...more] = actions
   const otherCollege = a.creditInstitution === null || a.creditInstitution.id !== managingInstitution.id
   const noAccount = a.reviewer.userId === null

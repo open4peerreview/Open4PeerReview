@@ -1,10 +1,13 @@
 'use client'
 
-import { useCallback, useMemo, useState, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import type { ApiError, Book, CycleEvent, Dashboard, Notice, Result, SubmissionChanges, Tab } from '@/lib/coordinator/types'
+import type {
+  ApiError, AssignInput, Assignment, Book, BookRubric, CycleEvent, Dashboard, Notice, Result, ReviewerCandidate,
+  SubmissionChanges, Tab,
+} from '@/lib/coordinator/types'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
 import { DashboardSidebar } from '@/components/patterns/DashboardSidebar'
 import { TabBar } from '@/components/ui/TabBar'
@@ -20,8 +23,14 @@ import { RubricAssignments } from './RubricAssignments'
 import { CycleHistoryPanel } from './CycleHistoryPanel'
 import { BookActionBar, type BookAction } from './BookActionBar'
 import { EditSubmissionDialog } from './EditSubmissionDialog'
+import { AssignReviewerDialog, type AskAvailabilityInput, type CandidateFilters } from './AssignReviewerDialog'
+import { EmailDraftDialog } from './EmailDraftDialog'
+import type { AssignmentAction } from './AssignmentRow'
+import { availabilityDraft, type EmailDraft } from './emailDrafts'
 import { pageLabel } from './coordinatorFormat'
-import { acceptSubmission, loadHistory, updateSubmission } from '../contract-actions'
+import {
+  acceptSubmission, assignReviewer, loadHistory, logContact, removeReviewer, searchReviewers, updateSubmission,
+} from '../contract-actions'
 
 type SidebarItem = 'review-management' | 'members'
 
@@ -46,6 +55,21 @@ const ERROR_TITLES: Record<ApiError['code'], string> = {
 
 /** Book actions wired so far. Part 4 adds `close`, Part 6 adds `remind_author`. */
 const BOOK_ACTIONS: BookAction[] = ['edit', 'accept']
+
+/** Reviewer-row actions wired so far. Part 4 adds check in, remind, change date and reassign; Part 5 adds review. */
+const ROW_ACTIONS: AssignmentAction[] = ['remove']
+
+/** The Assign dialog, open for one rubric of one book. */
+interface AssignState {
+  book: Book
+  rubric: BookRubric
+}
+
+interface DraftState {
+  draft: EmailDraft
+  logging: boolean
+  logError: ApiError | null
+}
 
 interface HistoryState {
   events: CycleEvent[] | null
@@ -153,6 +177,15 @@ export function CoordinatorDashboardClient({
   const [busy, setBusy] = useState<Record<string, BookAction | undefined>>({})
   const [feedback, setFeedback] = useState<Record<string, Feedback | undefined>>({})
   const [editing, setEditing] = useState<Book | null>(null)
+  const [assign, setAssign] = useState<AssignState | null>(null)
+  const [filters, setFilters] = useState<CandidateFilters>({})
+  const [candidates, setCandidates] = useState<ReviewerCandidate[]>([])
+  const [candidatesLoading, setCandidatesLoading] = useState(false)
+  const [assignError, setAssignError] = useState<ApiError | null>(null)
+  const [assignSubmitting, setAssignSubmitting] = useState<'assign' | 'ask' | null>(null)
+  const [rowBusy, setRowBusy] = useState<Record<string, AssignmentAction | undefined>>({})
+  const [draft, setDraft] = useState<DraftState | null>(null)
+  const searchSeq = useRef(0)
   const [, startTransition] = useTransition()
 
   const books = dashboard?.books ?? []
@@ -236,6 +269,76 @@ export function CoordinatorDashboardClient({
     if (result.ok) settle(editing, result, 'Details saved.')
     return result
   }, [editing, settle])
+
+  // ── Part 3: assign ──────────────────────────────────────────────────────
+
+  const openAssign = useCallback((book: Book, rubric: BookRubric) => {
+    setFilters({})
+    setCandidates([])
+    setAssignError(null)
+    setAssign({ book, rubric })
+  }, [])
+
+  // Candidates follow the open rubric and the filters, with a short pause while typing.
+  useEffect(() => {
+    if (!assign) return
+    const seq = ++searchSeq.current
+    setCandidatesLoading(true)
+    const timer = setTimeout(async () => {
+      const result = await searchReviewers({ documentId: assign.book.id, rubricId: assign.rubric.rubricId, ...filters })
+      if (seq !== searchSeq.current) return
+      setCandidatesLoading(false)
+      if (result.ok) setCandidates(result.data)
+      else { setCandidates([]); setAssignError(result.error) }
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [assign, filters])
+
+  // Gap 1 in the inventory: the contract has no discipline list, so the filter
+  // offers the disciplines of the people found so far.
+  const disciplines = useMemo(
+    () => [...new Set(candidates.flatMap(c => [c.primaryDiscipline, ...c.expertiseTags]).filter((d): d is string => !!d))].sort(),
+    [candidates],
+  )
+
+  const handleAssign = useCallback(async (input: AssignInput) => {
+    if (!assign) return
+    setAssignSubmitting('assign')
+    setAssignError(null)
+    const result = await assignReviewer(input)
+    setAssignSubmitting(null)
+    if (result.ok) {
+      setAssign(null)
+      settle(assign.book, result, 'Reviewer assigned. They have been asked to accept.')
+    } else {
+      setAssignError(result.error)
+    }
+  }, [assign, settle])
+
+  const handleAsk = useCallback(async ({ people, pages, dueAt }: AskAvailabilityInput) => {
+    if (!assign) return
+    const { book, rubric } = assign
+    const origin = typeof window === 'undefined' ? '' : window.location.origin
+    const email = availabilityDraft({ origin }, book, rubric, people.map(p => ({ ...p.person, userId: p.person.id })), pages, dueAt)
+    setAssign(null)
+    setDraft({ draft: email, logging: true, logError: null })
+    const result = await logContact({ kind: 'availability_asked', documentId: book.id, rubricId: rubric.rubricId, pages, dueAt })
+    setDraft(d => (d && d.draft === email ? { ...d, logging: false, logError: result.ok ? null : result.error } : d))
+    if (result.ok) {
+      router.refresh()
+      if (openBookId === book.id) fetchHistory(book.id)
+    }
+  }, [assign, router, openBookId, fetchHistory])
+
+  const handleRowAction = useCallback(async (action: AssignmentAction, assignment: Assignment, book: Book) => {
+    if (action !== 'remove') return
+    setRowBusy(b => ({ ...b, [assignment.assignmentId]: action }))
+    try {
+      settle(book, await removeReviewer(assignment.assignmentId), `${assignment.reviewer.name} removed from ${book.title}.`)
+    } finally {
+      setRowBusy(b => ({ ...b, [assignment.assignmentId]: undefined }))
+    }
+  }, [settle])
 
   const sidebar = (
     <DashboardSidebar
@@ -393,10 +496,12 @@ export function CoordinatorDashboardClient({
                               rubric={rubric}
                               managingInstitution={dashboard.institution}
                               bookPages={book.pages}
-                              // Reviewer rows stay read only until Part 3 (assign), Part 4
-                              // (follow up) and Part 5 (screening) add their handlers.
-                              readOnly
-                              canAssign={false}
+                              readOnly={book.closedAt !== null}
+                              canAssign={book.acceptedAt !== null}
+                              available={ROW_ACTIONS}
+                              busy={rowBusy}
+                              onAssign={r => openAssign(book, r)}
+                              onAction={(action, assignment) => { void handleRowAction(action, assignment, book) }}
                             />
                           )}
                           footer={footerFor(book)}
@@ -427,6 +532,38 @@ export function CoordinatorDashboardClient({
           rubrics={dashboard.rubrics}
           onClose={() => setEditing(null)}
           onSave={saveEdit}
+        />
+      )}
+
+      {dashboard && assign && (
+        <AssignReviewerDialog
+          key={`${assign.book.id}:${assign.rubric.rubricId}`}
+          open
+          onClose={() => setAssign(null)}
+          book={assign.book}
+          rubric={assign.rubric}
+          managingInstitution={dashboard.institution}
+          candidates={candidates}
+          candidatesLoading={candidatesLoading}
+          filters={filters}
+          onFiltersChange={setFilters}
+          disciplines={disciplines}
+          rubrics={dashboard.rubrics}
+          institutions={dashboard.allInstitutions}
+          onAssign={input => { void handleAssign(input) }}
+          onAskAvailability={input => { void handleAsk(input) }}
+          submitting={assignSubmitting}
+          error={assignError}
+        />
+      )}
+
+      {draft && (
+        <EmailDraftDialog
+          open
+          onClose={() => setDraft(null)}
+          draft={draft.draft}
+          logging={draft.logging}
+          logError={draft.logError}
         />
       )}
     </DashboardShell>

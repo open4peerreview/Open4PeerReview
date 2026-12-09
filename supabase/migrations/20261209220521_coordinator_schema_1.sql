@@ -207,7 +207,10 @@ alter table public.reviews
   add column if not exists started_at timestamptz;
 
 -- ── History ──────────────────────────────────────────────────
--- Never holds review content.
+-- Never holds review content. details depends on the type:
+--   edits and due_date_changed: {"field": ..., "from": ..., "to": ...}
+--   availability_asked:         {"pages": [...] | null, "dueAt": "YYYY-MM-DD" | null}
+--   review_returned:            null (the note stays on reviews.coordinator_note)
 
 create table if not exists public.coordinator_events (
   id            uuid        primary key default gen_random_uuid(),
@@ -216,7 +219,7 @@ create table if not exists public.coordinator_events (
   rubric_id     uuid        references public.rubrics (id),
   actor_id      uuid        references public.users (id) on delete set null,
   type          text        not null,
-  change        jsonb,
+  details       jsonb,
   at            timestamptz not null default now(),
   constraint coordinator_events_type check (type in (
     'submission_received', 'author_set', 'submission_edited', 'submission_accepted',

@@ -216,7 +216,7 @@ select throws_ok(
      values ('00000000-0000-0000-0000-0000000d0001', 'made_up_event') $$,
   '23514', null, 'events only take the contract event types');
 select lives_ok(
-  $$ insert into public.coordinator_events (document_id, type, change)
+  $$ insert into public.coordinator_events (document_id, type, details)
      values ('00000000-0000-0000-0000-0000000d0001', 'due_date_changed',
              '{"field":"dueAt","from":null,"to":"2027-01-15"}') $$,
   'a contract event type is accepted');

@@ -2,7 +2,7 @@
 // Shared by the sample-data API (mock/) and the real backend, so both return the same shapes
 // and derive statuses, tabs and attention the same way. Permissions here only scope the
 // snapshot; the database decides what the snapshot may contain.
-import { TABS, type AccessGrant, type ApiError, type Assignment, type AssignmentState, type AttentionReason, type Book, type BookRubric, type Contact, type DistrictOverview, type ErrorCode, type Id, type InstitutionReviewer, type MyAssignment, type Page, type Person, type RubricStatus, type Tab, type TrainingStatus } from './types'
+import { TABS, type AccessGrant, type ApiError, type Assignment, type AssignmentState, type AttentionReason, type Book, type BookRubric, type Contact, type Dashboard, type DistrictOverview, type ErrorCode, type Id, type InstitutionReviewer, type MyAssignment, type Page, type Person, type RubricStatus, type Tab, type TrainingStatus } from './types'
 import { CC_LICENSE_LABELS, EXPERT_DOMAIN_LABELS, type ExpertDomain } from '@/types'
 import type { ModelAssignment, ModelData, ModelDoc, ModelGrant, ModelUser } from './model'
 
@@ -194,6 +194,17 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
       canEdit: !d.closedAt && ['not_started', 'in_progress', 'returned'].includes(a.state),
     }
   }
+  /** getDashboard: one college, or without one the caller's own or the first they can manage. */
+  const dashboard = (institutionId?: Id): Dashboard => {
+    const id = requireCollege(institutionId), u = me()
+    return {
+      me: person(u), access: myGrants().some((g) => g.districtId) ? 'district' : 'coordinator',
+      institution: inst(id)!, switchableInstitutions: manageable().map((i) => inst(i.id)!), books: booksOf(id),
+      drafts: db.drafts.filter((x) => x.ownerId === u.id).map((x) => ({ id: x.id, title: x.title, platform: x.platform, rubrics: x.rubricIds.map(rubric), savedAt: x.savedAt })),
+      reviewers: byName(db.users.filter((x) => x.roles.includes('reviewer') && x.institutionId === id)).map(institutionReviewer),
+      rubrics: rubricsByTitle(), allInstitutions: byName(db.institutions).map((i) => inst(i.id)!),
+    }
+  }
   const mine = () => { const u = me(); return db.assignments.filter((a) => a.reviewer.userId === u.id && isCurrent(a)) }
   const myWaiting = (docId: Id) => {
     const list = mine().filter((a) => a.docId === docId && a.state === 'awaiting_acceptance')
@@ -233,6 +244,7 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
     booksOf,
     grantView,
     overview,
+    dashboard,
     myView,
     mine,
     myWaiting,

@@ -1,12 +1,13 @@
 # Coordinator Dashboard API contract (R1)
 
-Build every coordinator, district and reviewer change on `getCoordinatorApi()`. It returns sample data today and the real backend later, with the same functions and shapes. Set `COORDINATOR_API=mock` in `.env.local` to start.
+Build every coordinator, district and reviewer change on `getCoordinatorApi()`. It returns the real backend, where `getDashboard` and `acceptSubmission` are connected and the other functions return `NOT_IMPLEMENTED` until they are. Set `COORDINATOR_API=mock` in `.env.local` for sample data with the same functions and shapes.
 
 | File | What it holds |
 |---|---|
 | `lib/coordinator/types.ts` | Every field, status and input |
 | `lib/coordinator/api.ts` | Every function signature |
 | `lib/coordinator/mock/` | Sample data and the business rules, in memory |
+| `lib/coordinator/real/` | The real backend: database functions in `supabase/migrations/` |
 | `tests/coordinator/` | The rules as tests |
 
 ## Usage

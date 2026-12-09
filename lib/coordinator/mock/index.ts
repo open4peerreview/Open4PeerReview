@@ -1,7 +1,7 @@
 // In-memory implementation of CoordinatorApi. It enforces the same rules the real backend must.
 import type { CoordinatorApi } from '../api'
 import { LICENSES, PAYERS, type AssignInput, type AssignmentState, type Compensation, type CycleEvent, type EventType, type Id, type Notice, type Result, type ReviewerCandidate } from '../types'
-import { createViews, fail, Fail, byName, same, label, isEmail, WORKING } from '../views'
+import { createViews, fail, Fail, same, label, isEmail, WORKING } from '../views'
 import { createFixtures, MOCK_NOW } from './fixtures'
 import type { ModelAssignment, ModelData, ModelDoc } from '../model'
 
@@ -35,7 +35,7 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
   }
 
   const {
-    me, userOf, inst, myGrants, canManage, manageable, requireCollege, myDistrict, rubric, person, managed, managedOpen, managedActive, assignmentById, assignmentOfReview, trainingOf, rubricsByTitle, institutionReviewer, contact, isCurrent, ofRubric, book, booksOf, overview, myView, mine, myWaiting,
+    me, userOf, inst, canManage, requireCollege, myDistrict, rubric, person, managed, managedOpen, managedActive, assignmentById, assignmentOfReview, trainingOf, rubricsByTitle, institutionReviewer, contact, isCurrent, ofRubric, book, overview, dashboard, myView, mine, myWaiting,
   } = createViews(db, { userId, now })
 
   const event = (docId: Id, type: EventType, a: { rubricId: Id; reviewer?: { name: string } } | null = null, change: CycleEvent['change'] = null) =>
@@ -91,16 +91,7 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
 
   return {
     // ── Coordinator and district: read ──
-    getDashboard: (institutionId) => run(() => {
-      const id = requireCollege(institutionId), u = me()
-      return {
-        me: person(u), access: myGrants().some((g) => g.districtId) ? 'district' as const : 'coordinator' as const,
-        institution: inst(id)!, switchableInstitutions: manageable().map((i) => inst(i.id)!), books: booksOf(id),
-        drafts: db.drafts.filter((x) => x.ownerId === u.id).map((x) => ({ id: x.id, title: x.title, platform: x.platform, rubrics: x.rubricIds.map(rubric), savedAt: x.savedAt })),
-        reviewers: byName(db.users.filter((x) => x.roles.includes('reviewer') && x.institutionId === id)).map(institutionReviewer),
-        rubrics: rubricsByTitle(), allInstitutions: byName(db.institutions).map((i) => inst(i.id)!),
-      }
-    }),
+    getDashboard: (institutionId) => run(() => dashboard(institutionId)),
     getHistory: (documentId) => run(() => {
       const d = managed(documentId)
       const received: CycleEvent = { id: `${d.id}-received`, at: d.submittedAt, actorName: userOf(d.submittedById)!.name, type: 'submission_received', rubric: null, reviewerName: null, change: null }

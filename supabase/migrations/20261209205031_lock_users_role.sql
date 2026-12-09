@@ -9,6 +9,9 @@
 -- run as the owner and still go through.
 --
 -- Test: supabase/tests/database/users_role_guard.test.sql
+--
+-- Safe to run more than once: it was first applied by hand in the SQL editor
+-- on staging and production, before this migration was merged.
 
 -- Creating the trigger briefly blocks writes to public.users. Give up rather
 -- than queue sign-ups behind a long wait.
@@ -36,7 +39,7 @@ $$;
 
 revoke execute on function public.guard_users_role() from public, anon, authenticated;
 
-create trigger trg_guard_users_role
+create or replace trigger trg_guard_users_role
   before insert or update on public.users
   for each row
   execute function public.guard_users_role();

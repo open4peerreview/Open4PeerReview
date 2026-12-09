@@ -1,0 +1,288 @@
+-- Coordinator dashboard, schema step 1 of 3: add only.
+--
+-- Adds the tables and columns the coordinator API needs, fills them from
+-- existing data, and keeps them in step with what the app writes today.
+-- Nothing is removed, renamed or re-keyed, and no existing access rule
+-- changes, so the code running now keeps working unchanged.
+--   Step 2 (later): the coordinator API reads and writes these.
+--   Step 3 (later): switch access checks to access_grants, change the
+--   document_assignments unique key, retire the old columns.
+--
+-- Plan: Coordinator Dashboard Planning/12_Blueprint_v0.5.md, section 6.
+-- Test: supabase/tests/database/coordinator_schema.test.sql
+-- Safe to run more than once.
+
+set local lock_timeout = '5s';
+
+-- ── Districts and colleges ───────────────────────────────────
+
+create table if not exists public.districts (
+  id         uuid        primary key default gen_random_uuid(),
+  name       text        not null unique,
+  created_at timestamptz not null default now()
+);
+
+alter table public.institutions
+  add column if not exists district_id uuid references public.districts (id);
+
+-- users.institution (free text) stays what the app writes. institution_id is
+-- derived from it on every save, so it can never point somewhere else.
+alter table public.users
+  add column if not exists institution_id uuid references public.institutions (id);
+
+create or replace function public.set_users_institution_id()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  new.institution_id := (
+    select i.id from public.institutions i
+    where i.name = new.institution
+       or lower(btrim(i.name)) = lower(btrim(new.institution))
+    order by (i.name = new.institution) desc
+    limit 1
+  );
+  return new;
+end;
+$$;
+
+revoke execute on function public.set_users_institution_id() from public, anon, authenticated;
+
+create or replace trigger trg_set_users_institution_id
+  before insert or update of institution, institution_id on public.users
+  for each row
+  execute function public.set_users_institution_id();
+
+-- ── Access grants ────────────────────────────────────────────
+-- Who coordinates which college, or which district. Clients cannot read or
+-- write this table; the coordinator API reads it on the server.
+-- self_selected = created because the person ticked Coordinator. Until the
+-- client decides how coordinators are approved, ticking the box keeps a
+-- self-selected grant for the person's college, which matches today's access.
+
+create table if not exists public.access_grants (
+  id             uuid        primary key default gen_random_uuid(),
+  user_id        uuid        not null references public.users (id) on delete cascade,
+  institution_id uuid        references public.institutions (id),
+  district_id    uuid        references public.districts (id),
+  self_selected  boolean     not null default false,
+  granted_by     uuid        references public.users (id) on delete set null,
+  granted_at     timestamptz not null default now(),
+  revoked_by     uuid        references public.users (id) on delete set null,
+  revoked_at     timestamptz,
+  constraint access_grants_one_scope check (num_nonnulls(institution_id, district_id) = 1)
+);
+
+create unique index if not exists access_grants_active_institution
+  on public.access_grants (user_id, institution_id)
+  where revoked_at is null and institution_id is not null;
+
+create unique index if not exists access_grants_active_district
+  on public.access_grants (user_id, district_id)
+  where revoked_at is null and district_id is not null;
+
+create or replace function public.sync_self_selected_grant()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  wants_grant boolean := 'coordinator' = any (new.roles) and new.institution_id is not null;
+begin
+  update public.access_grants
+     set revoked_at = now()
+   where user_id = new.id
+     and self_selected
+     and revoked_at is null
+     and (not wants_grant or institution_id is distinct from new.institution_id);
+
+  if wants_grant then
+    insert into public.access_grants (user_id, institution_id, self_selected)
+    values (new.id, new.institution_id, true)
+    on conflict (user_id, institution_id)
+      where revoked_at is null and institution_id is not null
+      do nothing;
+  end if;
+  return null;
+end;
+$$;
+
+revoke execute on function public.sync_self_selected_grant() from public, anon, authenticated;
+
+create or replace trigger trg_sync_self_selected_grant
+  after insert or update of roles, institution, institution_id on public.users
+  for each row
+  execute function public.sync_self_selected_grant();
+
+-- ── documents ────────────────────────────────────────────────
+
+alter table public.documents
+  add column if not exists managing_institution_id uuid references public.institutions (id),
+  add column if not exists submitted_by            uuid references public.users (id) on delete set null,
+  add column if not exists author_name             text,
+  add column if not exists author_email            text,
+  add column if not exists cycle_closed_at         timestamptz;
+
+create index if not exists documents_managing_institution_id
+  on public.documents (managing_institution_id);
+
+-- A client creating a book gets its author's college as the managing college
+-- and cannot set the submitter or close date. After that, only the team and
+-- the coordinator API (service role, database functions) change these three.
+create or replace function public.guard_documents_managed_columns()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+declare
+  is_client boolean := current_user not in ('postgres', 'supabase_admin', 'service_role');
+begin
+  if tg_op = 'INSERT' then
+    if is_client then
+      new.managing_institution_id := null;
+      new.submitted_by := null;
+      new.cycle_closed_at := null;
+    end if;
+    if new.managing_institution_id is null then
+      new.managing_institution_id := (
+        select u.institution_id from public.users u where u.id = new.author_id
+      );
+    end if;
+  elsif is_client and (
+       new.managing_institution_id is distinct from old.managing_institution_id
+    or new.submitted_by is distinct from old.submitted_by
+    or new.cycle_closed_at is distinct from old.cycle_closed_at
+  ) then
+    raise exception 'Only the coordinator can change who manages, submitted or closed a book.'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_documents_managed_columns() from public, anon, authenticated;
+
+create or replace trigger trg_guard_documents_managed_columns
+  before insert or update on public.documents
+  for each row
+  execute function public.guard_documents_managed_columns();
+
+-- ── document_assignments ─────────────────────────────────────
+-- rubric_id stays null on rows made before step 3; they cover every rubric
+-- the reviewer has a review for.
+
+alter table public.document_assignments
+  alter column reviewer_id drop not null,
+  add column if not exists rubric_id                  uuid references public.rubrics (id),
+  add column if not exists page_scope                 text[],
+  add column if not exists due_at                     date,
+  add column if not exists accepted_at                timestamptz,
+  add column if not exists removed_at                 timestamptz,
+  add column if not exists cancelled_at               timestamptz,
+  add column if not exists credit_institution_id      uuid references public.institutions (id),
+  add column if not exists paid_by                    text,
+  add column if not exists home_approval_confirmed_at timestamptz,
+  add column if not exists home_approval_confirmed_by uuid references public.users (id) on delete set null,
+  add column if not exists invitee_name               text,
+  add column if not exists invitee_email              text;
+
+alter table public.document_assignments
+  drop constraint if exists document_assignments_reviewer_or_invitee,
+  add constraint document_assignments_reviewer_or_invitee
+    check (reviewer_id is not null or invitee_email is not null),
+  drop constraint if exists document_assignments_paid_by,
+  add constraint document_assignments_paid_by
+    check (paid_by in ('home_institution', 'managing_institution', 'unpaid')),
+  drop constraint if exists document_assignments_home_approval,
+  add constraint document_assignments_home_approval
+    check (paid_by is distinct from 'home_institution' or home_approval_confirmed_at is not null);
+
+-- ── reviews ──────────────────────────────────────────────────
+-- reviews.created_at is when the row was pre-made at assignment, not when the
+-- reviewer began. started_at stays null for reviews begun before this.
+
+alter table public.reviews
+  add column if not exists started_at timestamptz;
+
+-- ── History ──────────────────────────────────────────────────
+-- Never holds review content.
+
+create table if not exists public.coordinator_events (
+  id            uuid        primary key default gen_random_uuid(),
+  document_id   uuid        not null references public.documents (id) on delete cascade,
+  assignment_id uuid        references public.document_assignments (id) on delete set null,
+  rubric_id     uuid        references public.rubrics (id),
+  actor_id      uuid        references public.users (id) on delete set null,
+  type          text        not null,
+  change        jsonb,
+  at            timestamptz not null default now(),
+  constraint coordinator_events_type check (type in (
+    'submission_received', 'author_set', 'submission_edited', 'submission_accepted',
+    'availability_asked', 'reviewer_assigned', 'assignment_accepted', 'assignment_declined',
+    'reviewer_removed', 'reviewer_reassigned', 'due_date_changed', 'check_in_sent', 'reminder_sent',
+    'author_reminded', 'review_submitted', 'review_released', 'review_returned',
+    'assignment_cancelled', 'cycle_closed'))
+);
+
+create index if not exists coordinator_events_document_at
+  on public.coordinator_events (document_id, at);
+
+-- ── Training ─────────────────────────────────────────────────
+-- Display only; never blocks an assignment.
+
+create table if not exists public.reviewer_training (
+  id           uuid        primary key default gen_random_uuid(),
+  user_id      uuid        not null references public.users (id) on delete cascade,
+  kind         text        not null,
+  rubric_id    uuid        references public.rubrics (id),
+  completed_on date        not null,
+  recorded_by  uuid        references public.users (id) on delete set null,
+  recorded_at  timestamptz not null default now(),
+  constraint reviewer_training_kind check (kind in ('hub', 'rubric')),
+  constraint reviewer_training_rubric check ((kind = 'hub') = (rubric_id is null)),
+  constraint reviewer_training_one_row unique nulls not distinct (user_id, kind, rubric_id)
+);
+
+-- ── New tables: closed to clients ────────────────────────────
+-- No policies yet, so signed-in and signed-out clients see nothing. The
+-- coordinator API adds reads and writes through database functions in step 2.
+
+alter table public.districts          enable row level security;
+alter table public.access_grants      enable row level security;
+alter table public.coordinator_events enable row level security;
+alter table public.reviewer_training  enable row level security;
+
+revoke all on public.districts, public.access_grants, public.coordinator_events, public.reviewer_training
+  from anon, authenticated;
+
+-- ── Fill from existing data ──────────────────────────────────
+-- Each statement only fills empty values, so running it again changes nothing.
+
+-- Sets institution_id from the name. The grant trigger then gives every user
+-- who ticked Coordinator a self-selected grant for their college.
+update public.users
+   set institution_id = null
+ where institution is not null and institution_id is null;
+
+update public.documents d
+   set managing_institution_id = u.institution_id
+  from public.users u
+ where u.id = d.author_id
+   and d.managing_institution_id is null
+   and u.institution_id is not null;
+
+update public.document_assignments a
+   set accepted_at = da.created_at
+  from public.document_acceptances da
+ where da.document_id = a.document_id
+   and da.reviewer_id = a.reviewer_id
+   and a.accepted_at is null;
+
+update public.document_assignments a
+   set credit_institution_id = u.institution_id
+  from public.users u
+ where u.id = a.reviewer_id
+   and a.credit_institution_id is null
+   and u.institution_id is not null;

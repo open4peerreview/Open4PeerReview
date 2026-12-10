@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(68);
 
 -- ── Tables and columns ───────────────────────────────────────
 
@@ -272,6 +272,70 @@ select throws_ok(
   $$ insert into public.access_grants (user_id, institution_id) values
        ('00000000-0000-0000-0000-0000000b0001', '00000000-0000-0000-0000-0000000c0001') $$,
   '23505', null, 'one active grant per person and college');
+
+-- ── Fixes after the first Codex review ──────────────────────
+
+reset role;
+insert into public.districts (id, name) values ('00000000-0000-0000-0000-0000000e0001', 'Schema District');
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-0000000b0003', 'schema-self@example.test'),
+  ('00000000-0000-0000-0000-0000000b0004', 'schema-drafter@example.test');
+update public.users set roles = '{coordinator}' where id = '00000000-0000-0000-0000-0000000b0001';
+
+-- A self-selected grant revoked by someone else does not come back.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000b0003","role":"authenticated"}', true);
+update public.users set institution = 'Alpha College', roles = '{coordinator}' where id = auth.uid();
+reset role;
+update public.access_grants set revoked_at = now(), revoked_by = '00000000-0000-0000-0000-0000000b0001'
+ where user_id = '00000000-0000-0000-0000-0000000b0003' and revoked_at is null;
+set local role authenticated;
+update public.users set roles = '{coordinator,reviewer}', institution = 'Alpha College' where id = auth.uid();
+reset role;
+select is(
+  (select count(*)::int from public.access_grants where user_id = '00000000-0000-0000-0000-0000000b0003' and revoked_at is null),
+  0, 'saving the profile again does not undo someone else''s revoke');
+
+-- The public pool has no managing college. A draft gets one when submitted.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000b0004","role":"authenticated"}', true);
+update public.users set institution = 'Alpha College' where id = auth.uid();
+insert into public.documents (id, author_id, title, submission_scope)
+  values ('00000000-0000-0000-0000-0000000d0003', auth.uid(), 'Pool Book', '{public}');
+update public.users set institution = null where id = auth.uid();
+insert into public.documents (id, author_id, title, is_draft, submission_scope)
+  values ('00000000-0000-0000-0000-0000000d0004', auth.uid(), 'Early Draft', true, '{organization}');
+update public.users set institution = 'Beta College' where id = auth.uid();
+update public.documents set is_draft = false where id = '00000000-0000-0000-0000-0000000d0004';
+reset role;
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-0000000d0003'), null,
+  'a public-pool book has no managing college');
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-0000000d0004'),
+  '00000000-0000-0000-0000-0000000c0002'::uuid, 'a draft saved before joining a college gets the college when submitted');
+
+-- Clients cannot write the new assignment columns, whatever the old rules allow.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000b0001","role":"authenticated"}', true);
+select throws_ok(
+  $$ update public.document_assignments set credit_institution_id = '00000000-0000-0000-0000-0000000c0001'
+      where id = '00000000-0000-0000-0000-0000000a0001' $$,
+  '42501', null, 'a client cannot change the credited college');
+insert into public.document_assignments (id, document_id, reviewer_id, assigned_by, credit_institution_id, paid_by, removed_at)
+  values ('00000000-0000-0000-0000-0000000a0002', '00000000-0000-0000-0000-0000000d0001', '00000000-0000-0000-0000-0000000b0003',
+          auth.uid(), '00000000-0000-0000-0000-0000000c0002', 'unpaid', now());
+reset role;
+select results_eq(
+  $$ select credit_institution_id, paid_by, removed_at from public.document_assignments where id = '00000000-0000-0000-0000-0000000a0002' $$,
+  $$ values ('00000000-0000-0000-0000-0000000c0001'::uuid, null::text, null::timestamptz) $$,
+  'a client''s assignment gets the reviewer''s college and none of the new details');
+
+-- Clients cannot place a college in a district.
+set local role authenticated;
+insert into public.institutions (id, name, district_id)
+  values ('00000000-0000-0000-0000-0000000c0009', 'Self-made College', '00000000-0000-0000-0000-0000000e0001');
+reset role;
+select is((select district_id from public.institutions where id = '00000000-0000-0000-0000-0000000c0009'), null,
+  'a college added by a client is in no district');
 
 select * from finish();
 rollback;

@@ -44,27 +44,37 @@ as $$
   );
 $$;
 
--- Book.pages: the main link, then every extra page. Empty when the book has
--- no extra pages (PDF, OLI Torus, single page). Old rows store plain strings.
-create or replace function public.coordinator_pages(p_main text, p_pages jsonb)
+-- Book.pages: the main link, then every extra page, each once. Empty when the
+-- book has no extra pages (PDF, single page), and always for OLI Torus, which
+-- is assigned whole: its pages are the extension's screenshots. Old rows store
+-- plain strings; entries without a usable link are skipped.
+create or replace function public.coordinator_pages(p_platform text, p_main text, p_pages jsonb)
   returns jsonb
   language sql
   stable
   set search_path = ''
 as $$
   with extra as (
-    select e.n, coalesce(e.v ->> 'url', e.v #>> '{}') as url
+    select min(e.n) as n, u.url
       from jsonb_array_elements(case when jsonb_typeof(p_pages) = 'array' then p_pages else '[]' end)
            with ordinality as e(v, n)
-     where jsonb_typeof(e.v) = 'string' or (jsonb_typeof(e.v) = 'object' and e.v ? 'url')
+     cross join lateral (
+       select case jsonb_typeof(e.v)
+                when 'string' then e.v #>> '{}'
+                when 'object' then case when jsonb_typeof(e.v -> 'url') = 'string' then e.v ->> 'url' end
+              end as url
+     ) u
+     where nullif(btrim(u.url), '') is not null
+       and u.url is distinct from p_main
+     group by u.url
   ), all_pages as (
-    select 0::bigint as n, p_main as url where exists (select 1 from extra)
+    select 0::bigint as n, p_main as url where p_main is not null and exists (select 1 from extra)
     union all
     select n, url from extra
   )
   select coalesce(jsonb_agg(jsonb_build_object('url', url, 'title', null::text) order by n), '[]')
     from all_pages
-   where url is not null;
+   where coalesce(p_platform, '') <> 'OLI Torus';
 $$;
 
 -- The assignments of some books in the shape of ModelAssignment, one per
@@ -80,13 +90,33 @@ with
 docs as (
   select d.id from public.documents d where d.id = any (p_doc_ids)
 ),
+-- Every assignment, plus work begun without one: the old review console
+-- opens any book it is linked to. Such work is shown, read only, under the id
+-- of the reviewer's first review row.
+src as (
+  select a.id, a.document_id, a.reviewer_id, a.rubric_id, a.page_scope, a.due_at, a.accepted_at,
+         a.removed_at, a.cancelled_at, a.declined_at, a.decline_note, a.credit_institution_id, a.paid_by,
+         a.home_approval_confirmed_at, a.home_approval_confirmed_by, a.invitee_name, a.invitee_email, a.created_at
+    from public.document_assignments a
+    join docs d on d.id = a.document_id
+  union all
+  select (array_agg(rv.id order by rv.created_at, rv.id))[1], rv.document_id, rv.reviewer_id, null::uuid,
+         null::text[], null::date, min(rv.created_at), null::timestamptz, null::timestamptz, null::timestamptz,
+         null::text, u.institution_id, null::text, null::timestamptz, null::uuid, null::text, null::text,
+         min(rv.created_at)
+    from public.reviews rv
+    join docs d on d.id = rv.document_id
+    join public.users u on u.id = rv.reviewer_id
+   where not exists (select 1 from public.document_assignments a
+                      where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id)
+   group by rv.document_id, rv.reviewer_id, u.institution_id
+),
 -- One row per assignment and rubric. A row made before step 3 has no rubric:
 -- it covers each rubric the reviewer has a review for, or, before any review
 -- exists, every rubric of the book.
 asg as (
   select a.*, r.rubric, a.rubric_id is null as legacy
-    from public.document_assignments a
-    join docs d on d.id = a.document_id
+    from src a
     cross join lateral (
       select a.rubric_id as rubric
        where a.rubric_id is not null
@@ -121,18 +151,21 @@ facts as (
          coalesce(sc.exc, 0) as exc, coalesce(sc.old_comments, 0) as old_comments,
          cm.n as comments, an.n as annotations,
          (nullif(btrim(rv.notes), '') is not null)::int as notes,
-         greatest(sc.last, cm.last, an.last) as last_activity,
+         greatest(sc.last, cm.last, an.last, rv.updated_at) as last_activity,
          (select count(*) from public.rubric_items ri where ri.rubric_id = x.rubric)::int as total,
-         (select count(*) from public.coordinator_events e
-           where e.assignment_id = x.id and e.type = 'review_returned'
-             and (e.rubric_id = x.rubric or e.rubric_id is null))::int as returns
+         -- The old screen returned reviews without recording it: count that once.
+         greatest(
+           (select count(*) from public.coordinator_events e
+             where e.assignment_id = x.id and e.type = 'review_returned'
+               and (e.rubric_id = x.rubric or e.rubric_id is null))::int,
+           coalesce(rv.coordinator_approval = 'changes_requested', false)::int) as returns
     from asg x
     left join public.reviews rv
       on rv.document_id = x.document_id and rv.reviewer_id = x.reviewer_id and rv.rubric_id = x.rubric
     left join public.review_declines old_decline
       on old_decline.document_id = x.document_id and old_decline.reviewer_id = x.reviewer_id
-    -- Rated criteria skip empty rows. A criterion saved on two rows counts once,
-    -- as last saved. One criterion can hold several levels.
+    -- A criterion saved on two rows counts once, as last saved, and not if that
+    -- save is empty. One criterion can hold several levels.
     left join lateral (
       select count(*)::int as rated,
              sum(lv.dnm)::int as dnm, sum(lv.exm)::int as exm, sum(lv.exc)::int as exc,
@@ -145,7 +178,6 @@ facts as (
             join public.rubric_items ri on ri.id = s.rubric_item_id
            where r2.document_id = x.document_id and r2.reviewer_id = x.reviewer_id
              and ri.rubric_id = x.rubric
-             and (cardinality(s.criterion_scores) > 0 or s.score is not null)
            order by s.rubric_item_id, s.updated_at desc, s.id
         ) s
         cross join lateral (
@@ -155,6 +187,7 @@ facts as (
             from unnest(case when cardinality(s.criterion_scores) > 0 then s.criterion_scores
                              else array[s.score] end) as v
         ) lv
+       where cardinality(s.criterion_scores) > 0 or s.score is not null
     ) sc on true
     left join lateral (
       select count(*)::int as n, max(c.created_at) as last
@@ -331,9 +364,10 @@ begin
 end;
 $$;
 
--- One college's data in the shape of ModelData (lib/coordinator/model.ts).
--- Only contract fields: never review text, notes, comments or annotation text.
-create or replace function public.coordinator_snapshot_data(p_user_id uuid, p_institution_id uuid)
+-- Some colleges' data in the shape of ModelData (lib/coordinator/model.ts).
+-- Only contract fields: never review text, notes, comments or annotation text,
+-- and a review's id only once it is submitted.
+create or replace function public.coordinator_colleges_data(p_user_id uuid, p_institution_ids uuid[])
   returns jsonb
   language sql
   stable
@@ -343,7 +377,7 @@ with
 docs as (
   select d.*
     from public.documents d
-   where d.managing_institution_id = p_institution_id
+   where d.managing_institution_id = any (p_institution_ids)
      and not d.is_draft
 ),
 people as (
@@ -351,7 +385,7 @@ people as (
   union select author_id from docs
   union select submitted_by from docs where submitted_by is not null
   union select u.id from public.users u
-         where u.institution_id = p_institution_id and 'reviewer' = any (u.roles)
+         where u.institution_id = any (p_institution_ids) and 'reviewer' = any (u.roles)
 ),
 trained as (
   select id from people
@@ -385,7 +419,7 @@ select jsonb_build_object(
              'authors', d.authors, 'subjectMatter', d.subject_matter,
              'disclosure', d.third_party_content_disclosure, 'sourceUrl', d.source_url,
              'license', d.creative_commons_license::text,
-             'pages', public.coordinator_pages(coalesce(d.source_url, d.file_url), d.pages),
+             'pages', public.coordinator_pages(d.platform, coalesce(d.source_url, d.file_url), d.pages),
              'rubricIds', (select coalesce(jsonb_agg(dr.rubric_id order by dr.assigned_at, dr.rubric_id), '[]')
                              from public.document_rubrics dr where dr.document_id = d.id),
              'publicReview', coalesce(d.public_review, false),
@@ -398,7 +432,10 @@ select jsonb_build_object(
              'closedAt', public.coordinator_iso(d.cycle_closed_at))
            order by d.created_at desc, d.id), '[]')
       from docs d),
-  'assignments', public.coordinator_assignments_json(array(select id from docs)),
+  'assignments', (
+    select coalesce(jsonb_agg(case when a ->> 'state' in ('submitted', 'released') then a
+                                   else a || '{"reviewId": null}' end), '[]')
+      from jsonb_array_elements(public.coordinator_assignments_json(array(select id from docs))) a),
   'grants', (
     select coalesce(jsonb_agg(jsonb_build_object(
              'id', g.id, 'userId', g.user_id, 'institutionId', g.institution_id, 'districtId', g.district_id,
@@ -428,10 +465,21 @@ select jsonb_build_object(
 );
 $$;
 
+-- One college's data.
+create or replace function public.coordinator_snapshot_data(p_user_id uuid, p_institution_id uuid)
+  returns jsonb
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select public.coordinator_colleges_data(p_user_id, array[p_institution_id]);
+$$;
+
 revoke execute on function public.coordinator_iso(timestamptz) from public, anon, authenticated;
 revoke execute on function public.coordinator_can_manage(uuid, uuid) from public, anon, authenticated;
-revoke execute on function public.coordinator_pages(text, jsonb) from public, anon, authenticated;
+revoke execute on function public.coordinator_pages(text, text, jsonb) from public, anon, authenticated;
 revoke execute on function public.coordinator_snapshot_data(uuid, uuid) from public, anon, authenticated;
+revoke execute on function public.coordinator_colleges_data(uuid, uuid[]) from public, anon, authenticated;
 revoke execute on function public.coordinator_assignments_json(uuid[]) from public, anon, authenticated;
 revoke execute on function public.coordinator_users_json(uuid[]) from public, anon, authenticated;
 revoke execute on function public.coordinator_training_json(uuid[]) from public, anon, authenticated;
@@ -462,11 +510,12 @@ revoke execute on function public.coordinator_dashboard_snapshot(uuid) from publ
 grant execute on function public.coordinator_dashboard_snapshot(uuid) to authenticated;
 
 -- ── acceptSubmission ─────────────────────────────────────────
--- Once only, and not on a closed cycle. Sets the acceptance and records it in
--- one transaction. Returns the managing college, so the caller can re-read it.
+-- Once only, and not on a closed cycle. Sets the acceptance, records it, and
+-- returns the college's data, all in one transaction, so a slow re-read can
+-- never report a failure for an acceptance that was saved.
 
 create or replace function public.coordinator_accept_submission(p_document_id uuid)
-  returns uuid
+  returns jsonb
   language plpgsql
   security definer
   set search_path = ''
@@ -502,7 +551,10 @@ begin
   insert into public.coordinator_events (document_id, actor_id, type)
   values (p_document_id, v_user, 'submission_accepted');
 
-  return v_doc.managing_institution_id;
+  return jsonb_build_object(
+    'userId', v_user,
+    'institutionId', v_doc.managing_institution_id,
+    'data', public.coordinator_snapshot_data(v_user, v_doc.managing_institution_id));
 end;
 $$;
 

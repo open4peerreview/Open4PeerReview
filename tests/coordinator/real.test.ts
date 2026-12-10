@@ -27,7 +27,8 @@ const withBook = (from: string): ModelData => {
   db.asks.forEach((a) => { a.docId = to(a.docId) })
   return db
 }
-const answer = (db: ModelData) => ({ data: { userId: 'jordan', institutionId: 'college-a', data: db }, error: null })
+const answer = (db: ModelData, documentId: string | null = null) =>
+  ({ data: { userId: 'jordan', institutionId: 'college-a', documentId, data: db }, error: null })
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -71,19 +72,13 @@ describe('getDashboard', () => {
 })
 
 describe('acceptSubmission', () => {
-  it('accepts in the database, then reads the college again', async () => {
-    const db = createFixtures()
-    db.docs.find((d) => d.id === 'doc-new')!.id = BOOK
-    const { api, calls } = stub({
-      coordinator_accept_submission: { data: COLLEGE, error: null },
-      coordinator_dashboard_snapshot: { data: { userId: 'jordan', institutionId: 'college-a', data: db }, error: null },
-    })
+  it('accepts in the database and shows the book from the same answer', async () => {
+    const db = withBook('doc-new')
+    db.docs.find((d) => d.id === BOOK)!.acceptedAt = MOCK_NOW
+    const { api, calls } = stub({ coordinator_accept_submission: answer(db) })
     const r = await api.acceptSubmission(BOOK)
-    expect(r.ok && r.data.id).toBe(BOOK)
-    expect(calls).toEqual([
-      ['coordinator_accept_submission', { p_document_id: BOOK }],
-      ['coordinator_dashboard_snapshot', { p_institution_id: COLLEGE }],
-    ])
+    expect(r.ok && [r.data.id, r.data.acceptedAt]).toEqual([BOOK, MOCK_NOW])
+    expect(calls).toEqual([['coordinator_accept_submission', { p_document_id: BOOK }]])
   })
 
   it('passes on CONFLICT from the database', async () => {
@@ -132,6 +127,22 @@ describe('searchReviewers', () => {
     expect(calls).toEqual([['coordinator_reviewer_search', { p_document_id: BOOK }], ['coordinator_reviewer_search', { p_document_id: BOOK }]])
   })
 
+  it('uses the database\'s workload totals when it sends them', async () => {
+    const db = withBook('doc-active')
+    const query = { documentId: BOOK, rubricId: db.docs.find((d) => d.id === BOOK)!.rubricIds[0] }
+    const someone = (await createRealApi({ rpc: async () => answer(withBook('doc-active')), now }).searchReviewers(query))
+    const first = someone.ok ? someone.data[0] : null
+    db.workload = [{ userId: first!.person.id, activeCount: 7, nextDueAt: '2027-01-02', completed: [{ rubricId: query.rubricId, count: 3 }] }]
+    db.assignments = db.assignments.filter((a) => a.docId === BOOK)
+    const { api } = stub({ coordinator_reviewer_search: answer(db) })
+    const r = await api.searchReviewers(query)
+    const c = r.ok ? r.data.find((x) => x.person.id === first!.person.id) : null
+    expect([c?.activeCount, c?.nextDueAt, c?.completedByRubric.map((x) => [x.rubric.id, x.count])])
+      .toEqual([7, '2027-01-02', [[query.rubricId, 3]]])
+    const other = r.ok ? r.data.find((x) => x.person.id !== first!.person.id) : null
+    expect([other?.activeCount, other?.nextDueAt, other?.completedByRubric]).toEqual([0, null, []])
+  })
+
   it('answers NOT_FOUND for a rubric the book does not use', async () => {
     const { api } = stub({ coordinator_reviewer_search: answer(withBook('doc-active')) })
     expect(await api.searchReviewers({ documentId: BOOK, rubricId: 'r-none' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
@@ -156,6 +167,92 @@ describe('listHomeReviewerWork', () => {
   it('refuses a college id that is not a uuid without asking the database', async () => {
     const { api, calls } = stub({})
     expect(await api.listHomeReviewerWork('college-a')).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+    expect(calls).toEqual([])
+  })
+})
+
+describe('getDistrictOverview', () => {
+  it('builds the same overview as the sample data', async () => {
+    const { api, calls } = stub({ coordinator_district_overview: { data: { userId: 'dana', districtId: 'district-1', data: createFixtures() }, error: null } })
+    expect(await api.getDistrictOverview()).toEqual(await createMockApi({ userId: 'dana', now }).getDistrictOverview())
+    expect(calls).toEqual([['coordinator_district_overview', {}]])
+  })
+
+  it('passes on FORBIDDEN for a college account', async () => {
+    const { api } = stub({ coordinator_district_overview: raised('FORBIDDEN', 'Only a district account can do this.') })
+    expect(await api.getDistrictOverview()).toEqual({ ok: false, error: { code: 'FORBIDDEN', message: 'Only a district account can do this.' } })
+  })
+})
+
+describe('writes', () => {
+  const NO_EMAIL = [{ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }]
+
+  it('setDueDate saves in the database and shows the book it returns', async () => {
+    const db = withBook('doc-active')
+    const { api, calls } = stub({ coordinator_set_due_date: answer(db, BOOK) })
+    const r = await api.setDueDate('as-cross', '2099-01-01')
+    expect(r.ok && r.data.id).toBe(BOOK)
+    expect(calls).toEqual([['coordinator_set_due_date', { p_assignment_id: 'as-cross', p_due_at: '2099-01-01' }]])
+  })
+
+  it('refuses a day that does not exist without asking the database', async () => {
+    const { api, calls } = stub({})
+    expect(await api.setDueDate('as-cross', '2099-02-30')).toEqual(
+      { ok: false, error: { code: 'VALIDATION', message: 'Choose today or a later date.', field: 'dueAt' } })
+    expect(calls).toEqual([])
+  })
+
+  it('passes on VALIDATION with the field the database names', async () => {
+    const { api } = stub({ coordinator_return_review: { data: null, error: { code: 'P0001', message: 'VALIDATION', details: 'Write a note for the reviewer.', hint: 'note' } } })
+    expect(await api.returnReview(BOOK, ' ')).toEqual(
+      { ok: false, error: { code: 'VALIDATION', message: 'Write a note for the reviewer.', field: 'note' } })
+  })
+
+  it('approve and return say that no email was sent', async () => {
+    const { api, calls } = stub({
+      coordinator_approve_review: answer(withBook('doc-active'), BOOK),
+      coordinator_return_review: answer(withBook('doc-active'), BOOK),
+    })
+    const approved = await api.approveReview(COLLEGE)
+    const returned = await api.returnReview(COLLEGE, 'Add evidence.')
+    expect([approved.ok && approved.notices, returned.ok && returned.notices]).toEqual([NO_EMAIL, NO_EMAIL])
+    expect(calls).toEqual([
+      ['coordinator_approve_review', { p_review_id: COLLEGE }],
+      ['coordinator_return_review', { p_review_id: COLLEGE, p_note: 'Add evidence.' }],
+    ])
+  })
+
+  it('recordTraining returns the reviewer as their college lists them', async () => {
+    const { api, calls } = stub({ coordinator_record_training: answer(createFixtures()) })
+    const r = await api.recordTraining({ reviewerId: COLLEGE, training: { kind: 'rubric', rubricId: BOOK }, completedOn: '2026-10-01' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } }) // the stub's data has no such person
+    expect(calls).toEqual([['coordinator_record_training', { p_reviewer_id: COLLEGE, p_rubric_id: BOOK, p_completed_on: '2026-10-01' }]])
+    const db = createFixtures()
+    const ana = db.users.find((u) => u.id === 'ana')!
+    ana.id = COLLEGE
+    const ok = await stub({ coordinator_record_training: answer(db) }).api.recordTraining({ reviewerId: COLLEGE, training: { kind: 'hub' }, completedOn: null })
+    expect(ok.ok && ok.data.person.id).toBe(COLLEGE)
+  })
+
+  it('logContact sends each kind with only its own details', async () => {
+    const { api, calls } = stub({ coordinator_log_contact: { data: null, error: null } })
+    expect(await api.logContact({ kind: 'availability_asked', documentId: BOOK, rubricId: COLLEGE, pages: ['https://x.test/1'], dueAt: '2099-03-01' }))
+      .toEqual({ ok: true, data: null, notices: [] })
+    await api.logContact({ kind: 'reminder_sent', assignmentId: `${BOOK}:${COLLEGE}` })
+    await api.logContact({ kind: 'author_reminded', documentId: BOOK })
+    const none = { p_rubric_id: null, p_pages: null, p_due_at: null }
+    expect(calls).toEqual([
+      ['coordinator_log_contact', { p_kind: 'availability_asked', p_document_id: BOOK, p_assignment_id: null, p_rubric_id: COLLEGE, p_pages: ['https://x.test/1'], p_due_at: '2099-03-01' }],
+      ['coordinator_log_contact', { p_kind: 'reminder_sent', p_document_id: null, p_assignment_id: `${BOOK}:${COLLEGE}`, ...none }],
+      ['coordinator_log_contact', { p_kind: 'author_reminded', p_document_id: BOOK, p_assignment_id: null, ...none }],
+    ])
+  })
+
+  it('answers NOT_FOUND for ids that are not uuids without asking the database', async () => {
+    const { api, calls } = stub({})
+    expect(await api.approveReview('review-1')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.recordTraining({ reviewerId: 'ana', training: { kind: 'hub' }, completedOn: null })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.logContact({ kind: 'author_reminded', documentId: 'doc-1' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
     expect(calls).toEqual([])
   })
 })

@@ -134,6 +134,11 @@ insert into public.annotations (review_id, rubric_item_id, anchor, body, created
   ('81000000-0000-0000-0000-000000000001', null, '{}', 'SECRET loose annotation', '2026-12-04 09:00+00', '2026-12-04 09:00+00'),
   ('81000000-0000-0000-0000-000000000002', null, '{}', 'SECRET C annotation', '2026-12-08 11:00+00', '2026-12-08 11:00+00');
 
+-- Each save above moved reviews.updated_at to now. Set it back to before the work.
+alter table public.reviews disable trigger trg_reviews_updated_at;
+update public.reviews set updated_at = '2026-11-28 10:00+00' where id::text like '81000000-%';
+alter table public.reviews enable trigger trg_reviews_updated_at;
+
 insert into public.coordinator_events (document_id, assignment_id, rubric_id, actor_id, type, at) values
   ('a1000000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000005', 'a0000002-0000-0000-0000-000000000002', 'b1000000-0000-0000-0000-000000000001', 'review_returned', '2026-12-02 09:00+00'),
   ('a1000000-0000-0000-0000-000000000001', '91000000-0000-0000-0000-000000000005', 'a0000002-0000-0000-0000-000000000002', 'b1000000-0000-0000-0000-000000000001', 'review_returned', '2026-12-04 09:00+00');
@@ -344,14 +349,19 @@ select is(pg_temp.err($$ select public.coordinator_accept_submission('a1000000-0
 select is(pg_temp.err($$ select public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000006') $$),
   'CONFLICT: This cycle is closed.', 'a closed cycle cannot be accepted');
 
-select is(public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000002'),
-  'c1000000-0000-0000-0000-000000000001'::uuid, 'the managing coordinator accepts; the college is returned');
+select is(
+  (select jsonb_build_object('college', r ->> 'institutionId', 'acceptedAt', d ->> 'acceptedAt' is not null)
+     from (select public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000002') as r) x,
+          jsonb_array_elements(r -> 'data' -> 'docs') d
+    where d ->> 'id' = 'a1000000-0000-0000-0000-000000000002'),
+  '{"college": "c1000000-0000-0000-0000-000000000001", "acceptedAt": true}',
+  'the managing coordinator accepts; the college''s data comes back with the book accepted');
 select is(pg_temp.err($$ select public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000002') $$),
   'CONFLICT: This submission is already accepted.', 'only once');
 
 select pg_temp.sign_in('b1000000-0000-0000-0000-000000000003');
-select is(public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000004'),
-  'c1000000-0000-0000-0000-000000000002'::uuid, 'a district account accepts in another college of its district');
+select is(public.coordinator_accept_submission('a1000000-0000-0000-0000-000000000004') ->> 'institutionId',
+  'c1000000-0000-0000-0000-000000000002', 'a district account accepts in another college of its district');
 
 reset role;
 select ok((select coordinator_released_at is not null from public.documents where id = 'a1000000-0000-0000-0000-000000000002'),

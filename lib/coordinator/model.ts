@@ -32,4 +32,8 @@ export interface ModelData {
   users: ModelUser[]; docs: ModelDoc[]; assignments: ModelAssignment[]; grants: ModelGrant[]
   drafts: { id: Id; ownerId: Id; title: string; platform: string; rubricIds: Id[]; savedAt: IsoDateTime }[]
   training: ModelTraining[]; asks: ModelAsk[]; events: (CycleEvent & { docId: Id })[]
+  /** Reviewer search only, from the database: workload at every college as totals, in place of other colleges' assignments. */
+  workload?: ModelWorkload[]
 }
+
+export interface ModelWorkload { userId: Id; activeCount: number; nextDueAt: IsoDay | null; completed: { rubricId: Id; count: number }[] }

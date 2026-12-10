@@ -3,12 +3,12 @@
 --   coordinator_reviewer_search(book)      searchReviewers
 --   coordinator_home_reviewer_work(college) listHomeReviewerWork
 -- Each returns one college's data for the views in lib/coordinator/views.ts,
--- plus what that read needs. Work at other colleges comes back without names,
--- notes or progress.
+-- plus what that read needs. Clients can call them directly, so the raw
+-- answer is checked: workload as totals, other colleges' work without detail.
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(41);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Alpha and Beta are in one district; Gamma is in none.
@@ -90,6 +90,18 @@ insert into public.document_assignments (id, document_id, reviewer_id, assigned_
 insert into public.reviews (id, document_id, rubric_id, reviewer_id, status, coordinator_approval, coordinator_note, coordinator_decided_at, notes) values
   ('82000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', 'b2000000-0000-0000-0000-000000000011', 'submitted', 'approved', null, '2026-12-05 09:00+00', null),
   ('82000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000003', 'a0000002-0000-0000-0000-000000000002', 'b2000000-0000-0000-0000-000000000013', 'in_progress', 'changes_requested', 'SECRET return note', '2026-12-06 09:00+00', 'SECRET notes');
+
+-- Rae G1 opened Alpha Book in the old console and rated one criterion, with no
+-- assignment. Rae A1's Alpha review has a criterion she rated, then cleared.
+insert into public.reviews (id, document_id, rubric_id, reviewer_id, status, notes) values
+  ('82000000-0000-0000-0000-000000000003', 'a2000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', 'b2000000-0000-0000-0000-000000000014', 'in_progress', 'SECRET g notes');
+insert into public.review_scores (review_id, rubric_item_id, criterion_scores, score, created_at, updated_at) values
+  ('82000000-0000-0000-0000-000000000003', '40fa4bd9-9289-4f30-a600-320d22c41cf1', '{exceeds}', null, '2026-12-04 10:00+00', '2026-12-04 10:00+00'),
+  ('82000000-0000-0000-0000-000000000001', '13b858b9-f996-448b-a2e2-96664847a774', '{exceeds}', null, '2026-11-29 10:00+00', '2026-11-29 10:00+00');
+insert into public.reviews (id, document_id, rubric_id, reviewer_id, status) values
+  ('82000000-0000-0000-0000-000000000004', 'a2000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', 'b2000000-0000-0000-0000-000000000011', 'in_progress');
+insert into public.review_scores (review_id, rubric_item_id, criterion_scores, score, created_at, updated_at) values
+  ('82000000-0000-0000-0000-000000000004', '13b858b9-f996-448b-a2e2-96664847a774', '{}', null, '2026-12-01 10:00+00', '2026-12-01 10:00+00');
 
 insert into public.reviewer_training (user_id, kind, rubric_id, completed_on) values
   ('b2000000-0000-0000-0000-000000000011', 'hub', null, '2026-10-01'),
@@ -213,19 +225,15 @@ select is(
     where who = 'search-a' and u ->> 'name' = 'Rae A2'),
   '[null, null, []]', 'search: a student, a blank discipline and no tags read as empty');
 select is(
-  (select jsonb_agg(jsonb_build_object('r', a ->> 'rubricId', 's', a ->> 'state', 'due', a ->> 'dueAt') order by a ->> 'dueAt')
-     from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
-    where who = 'search-a' and a -> 'reviewer' ->> 'userId' = 'b2000000-0000-0000-0000-000000000011'),
-  '[{"r": "a0000002-0000-0000-0000-000000000002", "s": "awaiting_acceptance", "due": "2026-12-18"},
-    {"r": "a0000001-0000-0000-0000-000000000001", "s": "not_started", "due": "2026-12-20"},
-    {"r": "a0000001-0000-0000-0000-000000000001", "s": "released", "due": null}]',
-  'search: Rae A1''s work at every college, with its state and due date');
+  (select w from snap, jsonb_array_elements(body -> 'data' -> 'workload') w
+    where who = 'search-a' and w ->> 'userId' = 'b2000000-0000-0000-0000-000000000011'),
+  '{"userId": "b2000000-0000-0000-0000-000000000011", "activeCount": 2, "nextDueAt": "2026-12-18",
+    "completed": [{"rubricId": "a0000001-0000-0000-0000-000000000001", "count": 1}]}',
+  'search: Rae A1''s workload at every college, as totals');
 select is(
   (select count(*) from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
-    where who = 'search-a' and a ->> 'docId' <> 'a2000000-0000-0000-0000-000000000001'
-      and (a -> 'reviewer' ->> 'name' <> '' or a -> 'reviewer' ->> 'email' <> '' or a -> 'progress' <> 'null'
-           or a -> 'declineNote' <> 'null' or a -> 'returnNote' <> 'null' or a -> 'compensation' <> 'null'))::int,
-  0, 'search: work at other colleges comes without names, progress, notes or pay');
+    where who = 'search-a' and a ->> 'docId' <> 'a2000000-0000-0000-0000-000000000001')::int,
+  0, 'search: no single piece of work at other colleges');
 select is(
   (select jsonb_agg(t ->> 'reviewerId' order by t ->> 'reviewerId', t ->> 'rubricId') from snap, jsonb_array_elements(body -> 'data' -> 'training') t where who = 'search-a'),
   '["b2000000-0000-0000-0000-000000000011", "b2000000-0000-0000-0000-000000000011", "b2000000-0000-0000-0000-000000000014"]',
@@ -264,18 +272,18 @@ select is((select body ->> 'institutionId' from snap where who = 'home-district'
 select is(
   (select jsonb_agg(a ->> 'id' order by a ->> 'id') from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
     where who = 'home-a' and a ->> 'docId' <> 'a2000000-0000-0000-0000-000000000001'),
-  '["92000000-0000-0000-0000-000000000002", "92000000-0000-0000-0000-000000000003", "92000000-0000-0000-0000-000000000004"]',
-  'home work: work credited to Alpha at other colleges (the views drop the removed one)');
+  '["92000000-0000-0000-0000-000000000002", "92000000-0000-0000-0000-000000000003"]',
+  'home work: current work credited to Alpha at other colleges, not the removed one');
 select is(
   (select a - 'id' - 'docId' - 'assignedAt' from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
     where who = 'home-a' and a ->> 'id' = '92000000-0000-0000-0000-000000000002'),
-  '{"rubricId": "a0000001-0000-0000-0000-000000000001", "pages": null, "dueAt": "2026-12-20",
+  '{"rubricId": "a0000001-0000-0000-0000-000000000001", "pages": null, "dueAt": null,
     "reviewer": {"userId": "b2000000-0000-0000-0000-000000000011", "name": "Rae A1", "email": "read-ra1@example.test", "institutionId": "c2000000-0000-0000-0000-000000000001"},
     "creditId": "c2000000-0000-0000-0000-000000000001",
     "compensation": {"paidBy": "home_institution", "homeApproval": {"confirmedAt": "2026-12-02T11:00:00.000Z", "confirmedByName": "Ada Coord"}},
-    "state": "not_started", "acceptedAt": "2026-12-02T10:00:00.000Z", "startedAt": null, "submittedAt": null, "releasedAt": null, "endedAt": null,
+    "state": "in_progress", "acceptedAt": null, "startedAt": null, "submittedAt": null, "releasedAt": null, "endedAt": null,
     "declineNote": null, "returnCount": 0, "returnNote": null, "reviewId": null, "progress": null}',
-  'home work: the reviewer, pay, dates and state, without progress or notes');
+  'home work: the reviewer, pay and dates the contract shows, nothing more');
 select is(
   (select jsonb_agg(d order by d ->> 'title') from snap, jsonb_array_elements(body -> 'data' -> 'docs') d
     where who = 'home-a' and d ->> 'managingId' <> 'c2000000-0000-0000-0000-000000000001'),
@@ -289,15 +297,46 @@ select is(
 select is((select position('SECRET' in body::text) from snap where who = 'home-a'), 0,
   'home work: no review text, notes or return notes');
 
+-- ── Old data, read right ─────────────────────────────────────
+
+select is(public.coordinator_pages('OLI Torus', 'https://t.example.test/1', '["https://t.example.test/2"]'), '[]'::jsonb,
+  'pages: an OLI Torus book is assigned whole, whatever screenshots it has');
+select is(public.coordinator_pages('OpenStax', 'https://o.example.test/m',
+    '[{"url": null}, {"url": "https://o.example.test/m"}, "https://o.example.test/a", {"url": "https://o.example.test/a"}, {"x": 1}, 5, " "]'),
+  '[{"url": "https://o.example.test/m", "title": null}, {"url": "https://o.example.test/a", "title": null}]',
+  'pages: entries without a link are skipped, and each link appears once');
+select is(
+  (select a -> 'progress' ->> 'criteriaRated' from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
+    where who = 'history-a' and a ->> 'id' = '92000000-0000-0000-0000-000000000001'),
+  '0', 'progress: a criterion whose latest save is empty is not rated');
+select is(
+  (select jsonb_build_object('state', a ->> 'state', 'reviewer', a -> 'reviewer' ->> 'name', 'reviewId', a -> 'reviewId', 'rated', a -> 'progress' -> 'criteriaRated')
+     from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
+    where who = 'history-a' and a ->> 'id' = '82000000-0000-0000-0000-000000000003:a0000002-0000-0000-0000-000000000002'),
+  '{"state": "in_progress", "reviewer": "Rae G1", "reviewId": null, "rated": 1}',
+  'work begun without an assignment is shown, with no review id before it is submitted');
+select is(
+  (select a ->> 'returnCount' from jsonb_array_elements(public.coordinator_assignments_json(array['a2000000-0000-0000-0000-000000000003'::uuid])) a
+    where a ->> 'id' = '92000000-0000-0000-0000-000000000005'),
+  '1', 'a review returned on the old screen counts as returned once');
+update public.reviews set overall_comment = 'SECRET general' where id = '82000000-0000-0000-0000-000000000003';
+select is(
+  (select a -> 'progress' ->> 'lastActivityAt' from jsonb_array_elements(public.coordinator_assignments_json(array['a2000000-0000-0000-0000-000000000001'::uuid])) a
+    where a ->> 'id' = '82000000-0000-0000-0000-000000000003:a0000002-0000-0000-0000-000000000002'),
+  public.coordinator_iso(now()), 'progress: saving only the general comments counts as activity');
+
 -- ── Who may call ─────────────────────────────────────────────
 
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname like 'coordinator\_%'
+      and p.proname not in ('coordinator_dashboard_snapshot', 'coordinator_accept_submission', 'coordinator_book_history',
+                            'coordinator_reviewer_search', 'coordinator_home_reviewer_work', 'coordinator_district_overview')
+      and p.proname not like 'coordinator\_set\_%' and p.proname not like 'coordinator\_approve\_%'
+      and p.proname not like 'coordinator\_return\_%' and p.proname not like 'coordinator\_record\_%'
+      and p.proname not like 'coordinator\_log\_%'
       and has_function_privilege('authenticated', p.oid, 'execute')),
-  array['coordinator_accept_submission', 'coordinator_book_history', 'coordinator_dashboard_snapshot',
-        'coordinator_home_reviewer_work', 'coordinator_reviewer_search'],
-  'only the API functions can be called by signed-in users');
+  null, 'no helper can be called by signed-in users');
 select is(
   (select count(*) from pg_proc p
     where p.proname in ('coordinator_book_history', 'coordinator_reviewer_search', 'coordinator_home_reviewer_work')

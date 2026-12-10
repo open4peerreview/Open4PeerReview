@@ -25,6 +25,32 @@ create table if not exists public.districts (
 alter table public.institutions
   add column if not exists district_id uuid references public.districts (id);
 
+-- Today any signed-in user can add a college. Only the team places one in a
+-- district, since a district account manages every college in it.
+create or replace function public.guard_institutions_district()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user not in ('postgres', 'supabase_admin', 'service_role') then
+    if tg_op = 'INSERT' then
+      new.district_id := null;
+    elsif new.district_id is distinct from old.district_id then
+      raise exception 'Only the project team can change a college''s district.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_institutions_district() from public, anon, authenticated;
+
+create or replace trigger trg_guard_institutions_district
+  before insert or update on public.institutions
+  for each row
+  execute function public.guard_institutions_district();
+
 -- users.institution (free text) stays what the app writes. institution_id is
 -- derived from it on every save, so it can never point somewhere else.
 alter table public.users
@@ -98,7 +124,12 @@ begin
      and revoked_at is null
      and (not wants_grant or institution_id is distinct from new.institution_id);
 
-  if wants_grant then
+  -- Someone else revoking it (revoked_by set) is final: saving the profile
+  -- again does not bring it back.
+  if wants_grant and not exists (
+    select 1 from public.access_grants g
+     where g.user_id = new.id and g.institution_id = new.institution_id and g.revoked_by is not null
+  ) then
     insert into public.access_grants (user_id, institution_id, self_selected)
     values (new.id, new.institution_id, true)
     on conflict (user_id, institution_id)
@@ -128,9 +159,12 @@ alter table public.documents
 create index if not exists documents_managing_institution_id
   on public.documents (managing_institution_id);
 
--- A client creating a book gets its author's college as the managing college
--- and cannot set the submitter or close date. After that, only the team and
--- the coordinator API (service role, database functions) change these three.
+-- A book the author sends to their college is managed by the author's college;
+-- a public-pool book by no one. A client cannot set the submitter or close
+-- date. The college is set when the book is created, and again when the
+-- author submits a draft, since they may have joined a college or changed the
+-- pool since saving it. Otherwise only the team and the coordinator API
+-- (service role, database functions) change these three.
 create or replace function public.guard_documents_managed_columns()
   returns trigger
   language plpgsql
@@ -138,6 +172,8 @@ create or replace function public.guard_documents_managed_columns()
 as $$
 declare
   is_client boolean := current_user not in ('postgres', 'supabase_admin', 'service_role');
+  authors_college uuid := case when not ('public' = any (new.submission_scope)) then (
+    select u.institution_id from public.users u where u.id = new.author_id) end;
 begin
   if tg_op = 'INSERT' then
     if is_client then
@@ -146,17 +182,21 @@ begin
       new.cycle_closed_at := null;
     end if;
     if new.managing_institution_id is null then
-      new.managing_institution_id := (
-        select u.institution_id from public.users u where u.id = new.author_id
-      );
+      new.managing_institution_id := authors_college;
     end if;
-  elsif is_client and (
+    return new;
+  end if;
+
+  if is_client and (
        new.managing_institution_id is distinct from old.managing_institution_id
     or new.submitted_by is distinct from old.submitted_by
     or new.cycle_closed_at is distinct from old.cycle_closed_at
   ) then
     raise exception 'Only the coordinator can change who manages, submitted or closed a book.'
       using errcode = '42501';
+  end if;
+  if old.is_draft and not new.is_draft and new.submitted_by is null then
+    new.managing_institution_id := authors_college;
   end if;
   return new;
 end;
@@ -198,6 +238,45 @@ alter table public.document_assignments
   drop constraint if exists document_assignments_home_approval,
   add constraint document_assignments_home_approval
     check (paid_by is distinct from 'home_institution' or home_approval_confirmed_at is not null);
+
+-- Today any coordinator can write any college's assignments. The new columns
+-- decide pay, credit and state, so only the coordinator API and the team set
+-- them; a client's insert gets them empty, and its update cannot change them.
+create or replace function public.guard_document_assignments_columns()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user in ('postgres', 'supabase_admin', 'service_role') then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.rubric_id := null; new.page_scope := null; new.due_at := null;
+    new.accepted_at := null; new.removed_at := null; new.cancelled_at := null;
+    new.credit_institution_id := null; new.paid_by := null;
+    new.home_approval_confirmed_at := null; new.home_approval_confirmed_by := null;
+    new.invitee_name := null; new.invitee_email := null;
+  elsif (new.rubric_id, new.page_scope, new.due_at, new.accepted_at, new.removed_at, new.cancelled_at,
+         new.credit_institution_id, new.paid_by, new.home_approval_confirmed_at, new.home_approval_confirmed_by,
+         new.invitee_name, new.invitee_email)
+        is distinct from
+        (old.rubric_id, old.page_scope, old.due_at, old.accepted_at, old.removed_at, old.cancelled_at,
+         old.credit_institution_id, old.paid_by, old.home_approval_confirmed_at, old.home_approval_confirmed_by,
+         old.invitee_name, old.invitee_email) then
+    raise exception 'Only the coordinator API can change these assignment details.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_document_assignments_columns() from public, anon, authenticated;
+
+-- Runs before trg_set_assignment_credit_institution (triggers run by name).
+create or replace trigger trg_guard_document_assignments_columns
+  before insert or update on public.document_assignments
+  for each row
+  execute function public.guard_document_assignments_columns();
 
 -- Until step 2 replaces the current assign and accept code, these two keep the
 -- new columns filled for work created by that code.
@@ -326,7 +405,8 @@ update public.documents d
   from public.users u
  where u.id = d.author_id
    and d.managing_institution_id is null
-   and u.institution_id is not null;
+   and u.institution_id is not null
+   and not ('public' = any (d.submission_scope));
 
 update public.document_assignments a
    set accepted_at = da.created_at

@@ -4,7 +4,7 @@
 // snapshot; the database decides what the snapshot may contain.
 import { TABS, type AccessGrant, type ApiError, type Assignment, type AssignmentState, type AttentionReason, type Book, type BookRubric, type Contact, type CycleEvent, type Dashboard, type DistrictOverview, type HomeReviewerWork, type ErrorCode, type Id, type InstitutionReviewer, type MyAssignment, type Page, type Person, type ReviewerCandidate, type ReviewerQuery, type RubricStatus, type Tab, type TrainingStatus } from './types'
 import { CC_LICENSE_LABELS, EXPERT_DOMAIN_LABELS, type ExpertDomain } from '@/types'
-import type { ModelAssignment, ModelData, ModelDoc, ModelGrant, ModelUser } from './model'
+import type { ModelAssignment, ModelData, ModelDoc, ModelGrant, ModelUser, ModelWorkload } from './model'
 
 export const ENDED: AssignmentState[] = ['declined', 'removed', 'cancelled']
 export const WORKING: AssignmentState[] = ['awaiting_acceptance', 'not_started', 'in_progress', 'returned']
@@ -141,7 +141,7 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
       'need-assignment': open,
       'under-review': states.some((s) => WORKING.includes(s)),
       'need-approval': states.includes('submitted'),
-      'approved': !open && states.every((s) => s === 'released'),
+      'approved': !open && states.length > 0 && states.every((s) => s === 'released'),
       'closed': false,
     }
     return TABS.filter((t) => belongs[t])
@@ -216,6 +216,17 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
     const saved = db.events.filter((e) => e.docId === d.id).map(({ docId: _docId, ...e }) => e)
     return [received, ...saved].map((e, i) => ({ e, i })).sort((x, y) => y.e.at.localeCompare(x.e.at) || y.i - x.i).map((x) => x.e)
   }
+  /** A reviewer's workload: from the database's totals when it sends them, otherwise counted from the assignments. */
+  const workloadOf = (userId: Id): ModelWorkload => {
+    if (db.workload) return db.workload.find((w) => w.userId === userId) ?? { userId, activeCount: 0, nextDueAt: null, completed: [] }
+    const work = db.assignments.filter((a) => a.reviewer.userId === userId)
+    const active = work.filter((a) => WORKING.includes(a.state))
+    const done = work.filter((a) => a.state === 'released')
+    return {
+      userId, activeCount: active.length, nextDueAt: active.map((a) => a.dueAt).filter((x): x is string => x !== null).sort()[0] ?? null,
+      completed: [...new Set(done.map((a) => a.rubricId))].map((rubricId) => ({ rubricId, count: done.filter((a) => a.rubricId === rubricId).length })),
+    }
+  }
   /** searchReviewers: candidates at every college for one rubric of one book, without its author. */
   const searchReviewers = (query: ReviewerQuery): ReviewerCandidate[] => {
     const d = managed(query.documentId)
@@ -228,14 +239,12 @@ export function createViews(db: ModelData, { userId, now }: ViewContext) {
       .filter((u) => !query.specializationId || u.specializations.includes(query.specializationId))
       .filter((u) => !query.institutionId || u.institutionId === query.institutionId)
       .map((u): ReviewerCandidate => {
-        const work = db.assignments.filter((a) => a.reviewer.userId === u.id)
-        const active = work.filter((a) => WORKING.includes(a.state))
-        const done = work.filter((a) => a.state === 'released')
+        const load = workloadOf(u.id)
         return {
           person: person(u), reviewerType: u.reviewerType, primaryDiscipline: u.discipline && label(u.discipline), expertiseTags: u.expertise.map(label),
           rubricSpecializations: u.specializations.map(rubric),
-          completedByRubric: rubricsByTitle().map((r) => ({ rubric: r, count: done.filter((a) => a.rubricId === r.id).length })).filter((x) => x.count > 0),
-          activeCount: active.length, nextDueAt: active.map((a) => a.dueAt).filter((x): x is string => x !== null).sort()[0] ?? null,
+          completedByRubric: rubricsByTitle().map((r) => ({ rubric: r, count: load.completed.find((c) => c.rubricId === r.id)?.count ?? 0 })).filter((x) => x.count > 0),
+          activeCount: load.activeCount, nextDueAt: load.nextDueAt,
           training: trainingOf(u.id, query.rubricId), isOwnInstitution: u.institutionId === d.managingId, alreadyOnRubric: hasReview(d, query.rubricId, { userId: u.id, email: u.email }),
         }
       })

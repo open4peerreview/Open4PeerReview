@@ -1,14 +1,15 @@
 // The real coordinator backend. Each read calls one database function, which checks the caller's
 // access and returns one college as a snapshot (ModelData). The views shared with the sample data
 // (../views.ts) turn the snapshot into the contract's shapes. Each write calls one database
-// function, then reads the college again. Functions not connected yet answer NOT_IMPLEMENTED.
+// function, which changes the data and returns the college's snapshot in the same transaction.
+// Functions not connected yet answer NOT_IMPLEMENTED.
 // Server side only: ../index.ts gives it a client made from the request's cookies.
 import type { CoordinatorApi } from '../api'
 import type { ModelData } from '../model'
-import type { ErrorCode, Id, Result } from '../types'
+import type { ErrorCode, Id, Notice, Result } from '../types'
 import { createViews, fail, Fail } from '../views'
 
-interface RpcError { code?: string; message: string; details?: string | null }
+interface RpcError { code?: string; message: string; details?: string | null; hint?: string | null }
 /** The one Supabase call this file needs: a database function, as the signed-in user. */
 export type Rpc = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: RpcError | null }>
 
@@ -17,20 +18,27 @@ export interface RealOptions {
   now?: () => string
 }
 
-interface Snapshot { userId: Id; institutionId: Id; data: ModelData }
+/** institutionId is absent from the district overview; documentId comes with writes to one book. */
+interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; data: ModelData }
 
-/** Raised by the database functions: message = the code, detail = text safe to show. */
-const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT']
+/** Raised by the database functions: message = the code, detail = text safe to show, hint = the field. */
+const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'VALIDATION']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** No email is sent yet, so the actions that should send one say so. */
+const NO_EMAIL: Notice = { code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }
+
+const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x) && new Date(`${x}T00:00:00Z`).toISOString().startsWith(x)
+/** A day the database can read, or VALIDATION for the field. */
+const day = (x: string | null, field: string, message: string) => (x === null || isDay(x) ? x : fail('VALIDATION', message, { field }))
 
 const notImplemented = <T>(): Promise<Result<T>> => Promise.resolve({
   ok: false, error: { code: 'NOT_IMPLEMENTED', message: 'This part of the coordinator dashboard is not available yet.' },
 })
 
 export function createRealApi({ rpc, now = () => new Date().toISOString() }: RealOptions): CoordinatorApi {
-  const run = async <T>(work: () => Promise<T>): Promise<Result<T>> => {
+  const run = async <T>(work: () => Promise<T>, notices: Notice[] = []): Promise<Result<T>> => {
     try {
-      return { ok: true, data: await work(), notices: [] }
+      return { ok: true, data: await work(), notices }
     } catch (e) {
       if (e instanceof Fail) return { ok: false, error: e.error }
       throw e
@@ -40,7 +48,9 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
   const call = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const { data, error } = await rpc(fn, args)
     if (!error) return data as T
-    if ((RAISED as string[]).includes(error.message)) fail(error.message as ErrorCode, error.details || 'Something went wrong.')
+    if ((RAISED as string[]).includes(error.message)) {
+      fail(error.message as ErrorCode, error.details || 'Something went wrong.', error.message === 'VALIDATION' && error.hint ? { field: error.hint } : {})
+    }
     // Signed-out requests run as the anonymous role, which may not call these functions.
     if (error.code === '42501') fail('NOT_AUTHENTICATED', 'Please sign in.')
     // Unexpected: keep the details in the server log, never on the page.
@@ -53,6 +63,11 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     return { ...s, views: createViews(s.data, { userId: s.userId, now }) }
   }
   const snapshot = (institutionId: Id | null) => read('coordinator_dashboard_snapshot', { p_institution_id: institutionId })
+  /** A write to one book: the book as the database left it. */
+  const writeBook = async (fn: string, args: Record<string, unknown>) => {
+    const s = await read(fn, args)
+    return s.views.book(s.views.managed(s.documentId!))
+  }
 
   return {
     getDashboard: (institutionId) => run(async () => {
@@ -63,8 +78,7 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
 
     acceptSubmission: (documentId) => run(async () => {
       if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
-      const institutionId = await call<Id>('coordinator_accept_submission', { p_document_id: documentId })
-      const s = await snapshot(institutionId)
+      const s = await read('coordinator_accept_submission', { p_document_id: documentId })
       return s.views.book(s.views.managed(documentId))
     }),
 
@@ -89,15 +103,49 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     registerSubmission: notImplemented,
     updateSubmission: notImplemented,
     assignReviewer: notImplemented,
-    setDueDate: notImplemented,
+    setDueDate: (assignmentId, dueAt) => run(() => writeBook('coordinator_set_due_date', {
+      p_assignment_id: assignmentId, p_due_at: day(dueAt, 'dueAt', 'Choose today or a later date.'),
+    })),
+
+    approveReview: (reviewId) => run(async () => {
+      if (!UUID.test(reviewId)) fail('NOT_FOUND', 'Review not found.')
+      return writeBook('coordinator_approve_review', { p_review_id: reviewId })
+    }, [NO_EMAIL]),
+
+    returnReview: (reviewId, note) => run(async () => {
+      if (!UUID.test(reviewId)) fail('NOT_FOUND', 'Review not found.')
+      return writeBook('coordinator_return_review', { p_review_id: reviewId, p_note: note })
+    }, [NO_EMAIL]),
+
+    recordTraining: (input) => run(async () => {
+      if (!UUID.test(input.reviewerId)) fail('NOT_FOUND', 'Reviewer not found.')
+      const rubricId = input.training.kind === 'rubric' ? input.training.rubricId : null
+      if (rubricId !== null && !UUID.test(rubricId)) fail('NOT_FOUND', 'Rubric not found.')
+      const s = await read('coordinator_record_training', {
+        p_reviewer_id: input.reviewerId, p_rubric_id: rubricId,
+        p_completed_on: day(input.completedOn, 'completedOn', 'Choose today or an earlier date.'),
+      })
+      return s.views.institutionReviewer(s.views.userOf(input.reviewerId) ?? fail('NOT_FOUND', 'Reviewer not found.'))
+    }),
+
+    logContact: (input) => run(async () => {
+      const documentId = 'documentId' in input ? input.documentId : null
+      if (documentId !== null && !UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      const ask = input.kind === 'availability_asked' ? input : null
+      if (ask && !UUID.test(ask.rubricId)) fail('NOT_FOUND', 'This book does not use this rubric.')
+      await call('coordinator_log_contact', {
+        p_kind: input.kind, p_document_id: documentId,
+        p_assignment_id: 'assignmentId' in input ? input.assignmentId : null,
+        p_rubric_id: ask?.rubricId ?? null, p_pages: ask?.pages ?? null,
+        p_due_at: ask ? day(ask.dueAt, 'dueAt', 'Choose a valid date.') : null,
+      })
+      return null
+    }),
+
     removeReviewer: notImplemented,
     reassign: notImplemented,
-    approveReview: notImplemented,
-    returnReview: notImplemented,
     closeCycle: notImplemented,
-    recordTraining: notImplemented,
-    logContact: notImplemented,
-    getDistrictOverview: notImplemented,
+    getDistrictOverview: () => run(async () => (await read('coordinator_district_overview', {})).views.overview()),
     grantAccess: notImplemented,
     revokeAccess: notImplemented,
     listMyAssignments: notImplemented,

@@ -68,7 +68,7 @@ declare
   v_district uuid := public.coordinator_my_district(v_user);
   v_grant    public.access_grants;
 begin
-  select * into v_grant from public.access_grants g where g.id = p_grant_id and g.revoked_at is null for update;
+  select * into v_grant from public.access_grants g where g.id = p_grant_id and g.revoked_at is null;
   if not found then
     raise exception 'NOT_FOUND' using detail = 'Access not found.';
   end if;
@@ -77,15 +77,26 @@ begin
     raise exception 'FORBIDDEN' using detail = 'This access is not in your district.';
   end if;
 
+  -- Lock before deciding. A district grant locks all the district's accounts,
+  -- always in the same order, so two removals at once can neither leave none
+  -- nor wait on each other forever.
   if v_grant.district_id is not null then
-    -- Lock the district's accounts, so two removals at once cannot leave none.
     perform 1 from public.access_grants g
      where g.district_id = v_grant.district_id and g.revoked_at is null
+     order by g.id
      for update;
-    if (select count(*) from public.access_grants g
-         where g.district_id = v_grant.district_id and g.revoked_at is null) = 1 then
-      raise exception 'CONFLICT' using detail = 'The last district account cannot be removed.';
-    end if;
+  else
+    perform 1 from public.access_grants g where g.id = p_grant_id for update;
+  end if;
+  select * into v_grant from public.access_grants g where g.id = p_grant_id and g.revoked_at is null;
+  if not found then
+    raise exception 'NOT_FOUND' using detail = 'Access not found.';
+  end if;
+
+  if v_grant.district_id is not null and (
+    select count(*) from public.access_grants g
+     where g.district_id = v_grant.district_id and g.revoked_at is null) = 1 then
+    raise exception 'CONFLICT' using detail = 'The last district account cannot be removed.';
   end if;
   if v_grant.user_id = v_user then
     raise exception 'CONFLICT' using detail = 'Ask another district account to remove yours.';

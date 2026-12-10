@@ -9,7 +9,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(48);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing.
@@ -204,10 +204,14 @@ set local role authenticated;
 select is(pg_temp.err($$ select public.coordinator_return_review('84000000-0000-0000-0000-000000000002', 'again') $$),
   'CONFLICT: This review is not waiting for you.', 'return: a returned review cannot be returned again');
 
--- She submits A again: the reviewer console resets the approval. Then it is approved.
+-- She submits A again. With other rubrics still open the console keeps the
+-- approval as it was, so the newer submission alone makes it submitted.
 reset role;
 insert into public.review_rubric_submissions (review_id, rubric_id, submitted_at) values
-  ('84000000-0000-0000-0000-000000000002', 'a0000001-0000-0000-0000-000000000001', now());
+  ('84000000-0000-0000-0000-000000000002', 'a0000001-0000-0000-0000-000000000001', now() + interval '1 minute');
+select is(pg_temp.state('a4000000-0000-0000-0000-000000000001', '94000000-0000-0000-0000-000000000002:a0000001-0000-0000-0000-000000000001'),
+  'submitted', 'return: a resubmitted rubric is waiting again, even before the approval is reset');
+-- When her last rubric goes in, the console resets the approval. Then it is approved.
 update public.reviews set coordinator_approval = 'pending', coordinator_note = null
  where id = '84000000-0000-0000-0000-000000000002';
 set local role authenticated;

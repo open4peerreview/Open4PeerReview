@@ -230,7 +230,11 @@ staged as (
            when a.declined_at is not null or a.old_declined_at is not null then 'declined'
            when not a.accepted then 'awaiting_acceptance'
            when a.coordinator_approval = 'approved' then 'released'
-           when a.coordinator_approval = 'changes_requested' then 'returned'
+           -- Returning withdraws the rubric's submission. The console resets the
+           -- approval only when the reviewer's last rubric goes in, so a newer
+           -- submission means the returned rubric was submitted again.
+           when a.coordinator_approval = 'changes_requested'
+                and (a.submitted is null or a.submitted <= a.coordinator_decided_at) then 'returned'
            when a.submitted is not null or a.review_status = 'submitted' then 'submitted'
            when a.has_work then 'in_progress'
            else 'not_started'

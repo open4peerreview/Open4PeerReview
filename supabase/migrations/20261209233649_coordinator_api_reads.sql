@@ -113,8 +113,10 @@ begin
       from jsonb_array_elements(public.coordinator_assignments_json(array(
              select d.id from public.documents d
               where not d.is_draft
-                and exists (select 1 from public.document_assignments x
-                             where x.document_id = d.id and x.reviewer_id = any (v_people))))) a
+                and (exists (select 1 from public.document_assignments x
+                              where x.document_id = d.id and x.reviewer_id = any (v_people))
+                  or exists (select 1 from public.reviews x
+                              where x.document_id = d.id and x.reviewer_id = any (v_people)))))) a
      where (a -> 'reviewer' ->> 'userId')::uuid = any (v_people)
   )
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -211,7 +213,7 @@ begin
         select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'title', d.title, 'managingId', d.managing_institution_id)
                                   order by d.title, d.id), '[]')
           from public.documents d
-         where d.id = any (v_books)),
+         where d.id in (select (w ->> 'docId')::uuid from jsonb_array_elements(v_work) w)),
       'assignments', (v_data -> 'assignments') || v_work,
       'rubrics', (
         select coalesce(jsonb_agg(jsonb_build_object(

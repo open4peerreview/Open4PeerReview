@@ -15,7 +15,9 @@
 
 -- ── grantAccess ──────────────────────────────────────────────
 -- To one college of the district, or (no college) the whole district. The
--- person must have an account. A self-selected grant already counts as access.
+-- person is found by their sign-in email, which they must have confirmed; the
+-- email on a profile can be edited by its owner, so it is not used. A
+-- self-selected grant already counts as access.
 
 create or replace function public.coordinator_grant_access(p_email text, p_institution_id uuid)
   returns jsonb
@@ -27,6 +29,8 @@ declare
   v_user     uuid := public.coordinator_caller();
   v_district uuid := public.coordinator_my_district(v_user);
   v_person   uuid;
+  v_count    int;
+  v_confirmed boolean;
 begin
   if p_institution_id is not null and not exists (
     select 1 from public.institutions i where i.id = p_institution_id and i.district_id = v_district
@@ -34,13 +38,19 @@ begin
     raise exception 'FORBIDDEN' using detail = 'This college is not in your district.';
   end if;
 
-  select u.id into v_person
-    from public.users u
-   where lower(u.email) = lower(btrim(p_email))
-   order by u.created_at, u.id
-   limit 1;
-  if v_person is null then
+  select count(*), (array_agg(a.id))[1], bool_and(a.email_confirmed_at is not null)
+    into v_count, v_person, v_confirmed
+    from auth.users a
+    join public.users u on u.id = a.id
+   where lower(a.email) = lower(btrim(p_email));
+  if v_count = 0 then
     raise exception 'NOT_FOUND' using detail = 'No account uses this email. Ask them to sign up first.', hint = 'email';
+  end if;
+  if v_count > 1 then
+    raise exception 'CONFLICT' using detail = 'More than one account uses this email.', hint = 'email';
+  end if;
+  if not v_confirmed then
+    raise exception 'CONFLICT' using detail = 'This person has not confirmed their email yet.', hint = 'email';
   end if;
 
   begin
@@ -77,16 +87,23 @@ begin
     raise exception 'FORBIDDEN' using detail = 'This access is not in your district.';
   end if;
 
-  -- Lock before deciding. A district grant locks all the district's accounts,
-  -- always in the same order, so two removals at once can neither leave none
-  -- nor wait on each other forever.
-  if v_grant.district_id is not null then
-    perform 1 from public.access_grants g
-     where g.district_id = v_grant.district_id and g.revoked_at is null
-     order by g.id
-     for update;
-  else
-    perform 1 from public.access_grants g where g.id = p_grant_id for update;
+  -- Lock before deciding, always in the same order, so two removals at once
+  -- can neither leave the district without an account nor wait on each other
+  -- forever: the person's access to that college (saving a profile takes the
+  -- same lock), then all the district's accounts by id, then the access itself.
+  if v_grant.institution_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended('access_grant:' || v_grant.user_id || ':' || v_grant.institution_id, 0));
+  end if;
+  perform 1 from public.access_grants g
+   where g.district_id = v_district and g.revoked_at is null
+   order by g.id
+   for update;
+  perform 1 from public.access_grants g where g.id = p_grant_id for update;
+
+  -- Either may have changed while this waited.
+  if not exists (select 1 from public.access_grants g
+                  where g.user_id = v_user and g.district_id = v_district and g.revoked_at is null) then
+    raise exception 'FORBIDDEN' using detail = 'Only a district account can do this.';
   end if;
   select * into v_grant from public.access_grants g where g.id = p_grant_id and g.revoked_at is null;
   if not found then

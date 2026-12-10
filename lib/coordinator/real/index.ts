@@ -23,11 +23,15 @@ interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; data
 
 /** Raised by the database functions: message = the code, detail = text safe to show, hint = the field if any. */
 const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'VALIDATION']
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** An id as this API gives it out: lowercase. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** No email is sent yet, so the actions that should send one say so. */
 const NO_EMAIL: Notice = { code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }
 
-const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x) && new Date(`${x}T00:00:00Z`).toISOString().startsWith(x)
+const isDay = (x: string) => {
+  const d = new Date(`${x}T00:00:00Z`)
+  return /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(d.getTime()) && d.toISOString().startsWith(x)
+}
 /** A day the database can read, or VALIDATION for the field. */
 const day = (x: string | null, field: string, message: string) => (x === null || isDay(x) ? x : fail('VALIDATION', message, { field }))
 

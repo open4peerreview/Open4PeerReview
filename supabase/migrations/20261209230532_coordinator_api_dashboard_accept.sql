@@ -100,7 +100,7 @@ src as (
     from public.document_assignments a
     join docs d on d.id = a.document_id
   union all
-  select (array_agg(rv.id order by rv.created_at, rv.id))[1], rv.document_id, rv.reviewer_id, null::uuid,
+  select md5(rv.document_id::text || ':' || rv.reviewer_id::text)::uuid, rv.document_id, rv.reviewer_id, null::uuid,
          null::text[], null::date, min(rv.created_at), null::timestamptz, null::timestamptz, null::timestamptz,
          null::text, u.institution_id, null::text, null::timestamptz, null::uuid, null::text, null::text,
          min(rv.created_at)

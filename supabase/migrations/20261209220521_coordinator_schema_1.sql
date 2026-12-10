@@ -95,7 +95,9 @@ create table if not exists public.access_grants (
   self_selected  boolean     not null default false,
   granted_by     uuid        references public.users (id) on delete set null,
   granted_at     timestamptz not null default now(),
-  revoked_by     uuid        references public.users (id) on delete set null,
+  -- No foreign key: who revoked is kept even after that account is deleted,
+  -- since a revoke by someone else is final (see sync_self_selected_grant).
+  revoked_by     uuid,
   revoked_at     timestamptz,
   constraint access_grants_one_scope check (num_nonnulls(institution_id, district_id) = 1)
 );
@@ -117,6 +119,11 @@ as $$
 declare
   wants_grant boolean := 'coordinator' = any (new.roles) and new.institution_id is not null;
 begin
+  -- A revoke of this college's access waits for, or is seen by, this save.
+  if wants_grant then
+    perform pg_advisory_xact_lock(hashtextextended('access_grant:' || new.id || ':' || new.institution_id, 0));
+  end if;
+
   update public.access_grants
      set revoked_at = now()
    where user_id = new.id
@@ -159,44 +166,27 @@ alter table public.documents
 create index if not exists documents_managing_institution_id
   on public.documents (managing_institution_id);
 
--- A book the author sends to their college is managed by the author's college;
--- a public-pool book by no one. A client cannot set the submitter or close
--- date. The college is set when the book is created, and again when the
--- author submits a draft, since they may have joined a college or changed the
--- pool since saving it. Otherwise only the team and the coordinator API
--- (service role, database functions) change these three.
+-- Only the team and the coordinator API (service role, database functions)
+-- set who manages, submitted or closed a book. A client's insert gets them
+-- empty, and its update cannot change them.
 create or replace function public.guard_documents_managed_columns()
   returns trigger
   language plpgsql
   set search_path = ''
 as $$
-declare
-  is_client boolean := current_user not in ('postgres', 'supabase_admin', 'service_role');
-  authors_college uuid := case when not ('public' = any (new.submission_scope)) then (
-    select u.institution_id from public.users u where u.id = new.author_id) end;
 begin
-  if tg_op = 'INSERT' then
-    if is_client then
-      new.managing_institution_id := null;
-      new.submitted_by := null;
-      new.cycle_closed_at := null;
-    end if;
-    if new.managing_institution_id is null then
-      new.managing_institution_id := authors_college;
-    end if;
+  if current_user in ('postgres', 'supabase_admin', 'service_role') then
     return new;
   end if;
-
-  if is_client and (
-       new.managing_institution_id is distinct from old.managing_institution_id
-    or new.submitted_by is distinct from old.submitted_by
-    or new.cycle_closed_at is distinct from old.cycle_closed_at
-  ) then
+  if tg_op = 'INSERT' then
+    new.managing_institution_id := null;
+    new.submitted_by := null;
+    new.cycle_closed_at := null;
+  elsif new.managing_institution_id is distinct from old.managing_institution_id
+     or new.submitted_by is distinct from old.submitted_by
+     or new.cycle_closed_at is distinct from old.cycle_closed_at then
     raise exception 'Only the coordinator can change who manages, submitted or closed a book.'
       using errcode = '42501';
-  end if;
-  if old.is_draft and not new.is_draft and new.submitted_by is null then
-    new.managing_institution_id := authors_college;
   end if;
   return new;
 end;
@@ -208,6 +198,43 @@ create or replace trigger trg_guard_documents_managed_columns
   before insert or update on public.documents
   for each row
   execute function public.guard_documents_managed_columns();
+
+-- A book the author sends to their college ('organization', as the old
+-- coordinator page reads it) is managed by the author's college; any other
+-- book by no one. Set when the book is created, and again when the author
+-- submits a draft that has no review work yet, since they may have joined a
+-- college or changed the pool since saving it. A book with work keeps its
+-- college. Runs after the guard (triggers run by name), as the owner, so it
+-- sees all the work on the book.
+create or replace function public.set_documents_managing_college()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  authors_college uuid := case when 'organization' = any (coalesce(new.submission_scope, '{}')) then (
+    select u.institution_id from public.users u where u.id = new.author_id) end;
+begin
+  if tg_op = 'INSERT' then
+    if new.managing_institution_id is null then
+      new.managing_institution_id := authors_college;
+    end if;
+  elsif old.is_draft and not new.is_draft and new.submitted_by is null
+    and not exists (select 1 from public.document_assignments a where a.document_id = new.id)
+    and not exists (select 1 from public.reviews rv where rv.document_id = new.id) then
+    new.managing_institution_id := authors_college;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.set_documents_managing_college() from public, anon, authenticated;
+
+create or replace trigger trg_set_documents_managing_college
+  before insert or update on public.documents
+  for each row
+  execute function public.set_documents_managing_college();
 
 -- ── document_assignments ─────────────────────────────────────
 -- rubric_id stays null on rows made before step 3; they cover every rubric
@@ -242,6 +269,8 @@ alter table public.document_assignments
 -- Today any coordinator can write any college's assignments. The new columns
 -- decide pay, credit and state, so only the coordinator API and the team set
 -- them; a client's insert gets them empty, and its update cannot change them.
+-- A client cannot move an assignment to another book or reviewer, or delete
+-- one (the current code does neither); deleting the book still removes it.
 create or replace function public.guard_document_assignments_columns()
   returns trigger
   language plpgsql
@@ -249,7 +278,13 @@ create or replace function public.guard_document_assignments_columns()
 as $$
 begin
   if current_user in ('postgres', 'supabase_admin', 'service_role') then
-    return new;
+    return coalesce(new, old);
+  end if;
+  if tg_op = 'DELETE' then
+    if exists (select 1 from public.documents d where d.id = old.document_id) then
+      raise exception 'Only the coordinator API can remove an assignment.' using errcode = '42501';
+    end if;
+    return old;
   end if;
   if tg_op = 'INSERT' then
     new.rubric_id := null; new.page_scope := null; new.due_at := null;
@@ -257,13 +292,13 @@ begin
     new.credit_institution_id := null; new.paid_by := null;
     new.home_approval_confirmed_at := null; new.home_approval_confirmed_by := null;
     new.invitee_name := null; new.invitee_email := null;
-  elsif (new.rubric_id, new.page_scope, new.due_at, new.accepted_at, new.removed_at, new.cancelled_at,
-         new.credit_institution_id, new.paid_by, new.home_approval_confirmed_at, new.home_approval_confirmed_by,
-         new.invitee_name, new.invitee_email)
+  elsif (new.document_id, new.reviewer_id, new.rubric_id, new.page_scope, new.due_at, new.accepted_at,
+         new.removed_at, new.cancelled_at, new.credit_institution_id, new.paid_by,
+         new.home_approval_confirmed_at, new.home_approval_confirmed_by, new.invitee_name, new.invitee_email)
         is distinct from
-        (old.rubric_id, old.page_scope, old.due_at, old.accepted_at, old.removed_at, old.cancelled_at,
-         old.credit_institution_id, old.paid_by, old.home_approval_confirmed_at, old.home_approval_confirmed_by,
-         old.invitee_name, old.invitee_email) then
+        (old.document_id, old.reviewer_id, old.rubric_id, old.page_scope, old.due_at, old.accepted_at,
+         old.removed_at, old.cancelled_at, old.credit_institution_id, old.paid_by,
+         old.home_approval_confirmed_at, old.home_approval_confirmed_by, old.invitee_name, old.invitee_email) then
     raise exception 'Only the coordinator API can change these assignment details.' using errcode = '42501';
   end if;
   return new;
@@ -274,7 +309,7 @@ revoke execute on function public.guard_document_assignments_columns() from publ
 
 -- Runs before trg_set_assignment_credit_institution (triggers run by name).
 create or replace trigger trg_guard_document_assignments_columns
-  before insert or update on public.document_assignments
+  before insert or update or delete on public.document_assignments
   for each row
   execute function public.guard_document_assignments_columns();
 
@@ -307,6 +342,8 @@ create or replace trigger trg_set_assignment_credit_institution
 
 -- The current accept button writes document_acceptances (one row per book).
 -- Reviewers cannot update document_assignments, so this runs as the owner.
+-- The time is now, not the row's created_at, which the client can set; and
+-- only work that is still open is accepted.
 create or replace function public.sync_assignment_accepted_at()
   returns trigger
   language plpgsql
@@ -315,10 +352,11 @@ create or replace function public.sync_assignment_accepted_at()
 as $$
 begin
   update public.document_assignments
-     set accepted_at = new.created_at
+     set accepted_at = now()
    where document_id = new.document_id
      and reviewer_id = new.reviewer_id
-     and accepted_at is null;
+     and accepted_at is null
+     and declined_at is null and removed_at is null and cancelled_at is null;
   return null;
 end;
 $$;
@@ -406,7 +444,7 @@ update public.documents d
  where u.id = d.author_id
    and d.managing_institution_id is null
    and u.institution_id is not null
-   and not ('public' = any (d.submission_scope));
+   and 'organization' = any (coalesce(d.submission_scope, '{}'));
 
 update public.document_assignments a
    set accepted_at = da.created_at

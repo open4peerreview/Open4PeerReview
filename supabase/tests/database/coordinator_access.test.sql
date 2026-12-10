@@ -19,13 +19,13 @@ insert into public.institutions (id, name, district_id) values
   ('c5000000-0000-0000-0000-000000000002', 'Ac Far',   'd5000000-0000-0000-0000-000000000002'),
   ('c5000000-0000-0000-0000-000000000003', 'Ac Lone',  null);
 
-insert into auth.users (id, email) values
-  ('b5000000-0000-0000-0000-000000000001', 'ac-dot@example.test'),
-  ('b5000000-0000-0000-0000-000000000002', 'ac-dan@example.test'),
-  ('b5000000-0000-0000-0000-000000000003', 'ac-new@example.test'),
-  ('b5000000-0000-0000-0000-000000000004', 'ac-self@example.test'),
-  ('b5000000-0000-0000-0000-000000000005', 'ac-far@example.test'),
-  ('b5000000-0000-0000-0000-000000000006', 'ac-north@example.test');
+insert into auth.users (id, email, email_confirmed_at) values
+  ('b5000000-0000-0000-0000-000000000001', 'ac-dot@example.test',   now()),
+  ('b5000000-0000-0000-0000-000000000002', 'ac-dan@example.test',   now()),
+  ('b5000000-0000-0000-0000-000000000003', 'ac-new@example.test',   now()),
+  ('b5000000-0000-0000-0000-000000000004', 'ac-self@example.test',  now()),
+  ('b5000000-0000-0000-0000-000000000005', 'ac-far@example.test',   now()),
+  ('b5000000-0000-0000-0000-000000000006', 'ac-north@example.test', now());
 
 update public.users u set display_name = v.name, institution = v.college, roles = v.roles
 from (values

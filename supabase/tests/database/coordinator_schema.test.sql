@@ -5,6 +5,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(68);
 
+-- Books here are sent to their author's college unless a test says otherwise, as the submission form does.
+alter table public.documents alter column submission_scope set default '{organization}';
+
 -- ── Tables and columns ───────────────────────────────────────
 
 select has_table('public', 'districts', 'districts exists');

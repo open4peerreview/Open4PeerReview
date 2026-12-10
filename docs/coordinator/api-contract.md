@@ -106,7 +106,7 @@ Only a district account can call these.
 | Function | Rules | Story |
 |---|---|---|
 | `getDistrictOverview` | Every college in the district: books per tab, overdue work, coordinators | ST-19 |
-| `grantAccess` | By email, to one college of the district, or to the whole district with `institutionId: null`. The person must have an account. Returns the overview. | ST-21 |
+| `grantAccess` | By email, to one college of the district, or to the whole district with `institutionId: null`. The person must have an account and have confirmed its sign-in email (`CONFLICT` if not). Returns the overview. | ST-21 |
 | `revokeAccess` | Works at once. Not your own, and not the last district account. Returns the overview. | ST-21 |
 
 ## Reviewer functions

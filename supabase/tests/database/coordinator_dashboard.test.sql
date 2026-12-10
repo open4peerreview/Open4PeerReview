@@ -7,6 +7,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(54);
 
+-- Books here are sent to their author's college, as the submission form does.
+alter table public.documents alter column submission_scope set default '{organization}';
+
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Alpha and Beta are in one district; Gamma is in none.
 -- Rubric A = Accessibility (8 criteria), C = Copy Editing (10 criteria).

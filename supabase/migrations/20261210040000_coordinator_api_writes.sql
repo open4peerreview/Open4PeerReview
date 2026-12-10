@@ -115,6 +115,14 @@ begin
   if v_view ->> 'state' not in ('awaiting_acceptance', 'not_started', 'in_progress', 'returned', 'submitted') then
     raise exception 'CONFLICT' using detail = 'This work is finished.';
   end if;
+  -- An old row's one date also covers its other rubrics: not if one is finished.
+  if v_row.rubric_id is null and exists (
+    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[v_row.document_id])) a
+     where split_part(a ->> 'id', ':', 1) = v_row.id::text
+       and a ->> 'state' in ('released', 'declined', 'removed', 'cancelled')
+  ) then
+    raise exception 'CONFLICT' using detail = 'This due date also covers finished work.';
+  end if;
   if p_due_at < current_date then
     raise exception 'VALIDATION' using detail = 'Choose today or a later date.', hint = 'dueAt';
   end if;
@@ -239,7 +247,16 @@ begin
   if v_college is null or not public.coordinator_can_manage(v_user, v_college) then
     raise exception 'FORBIDDEN' using detail = 'Only the reviewer''s own college can record training.';
   end if;
-  if p_rubric_id is not null and not exists (select 1 from public.rubrics r where r.id = p_rubric_id) then
+  -- A preset rubric, or one a book of the reviewer's college uses: the ones
+  -- the college's data lists.
+  if p_rubric_id is not null and not exists (
+    select 1 from public.rubrics r
+     where r.id = p_rubric_id
+       and (r.is_preset or exists (
+         select 1 from public.document_rubrics dr
+           join public.documents d on d.id = dr.document_id
+          where dr.rubric_id = r.id and d.managing_institution_id = v_college))
+  ) then
     raise exception 'NOT_FOUND' using detail = 'Rubric not found.';
   end if;
   if p_completed_on > current_date then
@@ -321,6 +338,35 @@ begin
   end if;
 end;
 $$;
+
+-- ── The old review console keeps an approval ─────────────────
+-- Submitting the last rubric in the current console sets every other open
+-- row of the reviewer back to pending, including a rubric the coordinator has
+-- already approved one at a time. That reset keeps the approval. Returning a
+-- review (old page or returnReview) still works.
+
+create or replace function public.keep_review_approval()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user not in ('postgres', 'supabase_admin', 'service_role')
+     and old.coordinator_approval = 'approved' and new.coordinator_approval = 'pending' then
+    new.coordinator_approval := old.coordinator_approval;
+    new.coordinator_note := old.coordinator_note;
+    new.coordinator_decided_at := old.coordinator_decided_at;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.keep_review_approval() from public, anon, authenticated;
+
+create or replace trigger trg_keep_review_approval
+  before update on public.reviews
+  for each row
+  execute function public.keep_review_approval();
 
 -- ── Who may call ─────────────────────────────────────────────
 

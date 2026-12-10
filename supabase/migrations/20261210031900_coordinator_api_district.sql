@@ -67,6 +67,7 @@ begin
     'userId', v_user,
     'districtId', v_district,
     'data', v_data || jsonb_build_object(
+      'drafts', '[]'::jsonb,
       'grants', v_grants,
       'users', public.coordinator_users_json(array(
         select (u ->> 'id')::uuid from jsonb_array_elements(v_data -> 'users') u

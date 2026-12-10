@@ -10,6 +10,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(41);
 
+-- Books here are sent to their author's college, as the submission form does.
+alter table public.documents alter column submission_scope set default '{organization}';
+
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Alpha and Beta are in one district; Gamma is in none.
 -- Rubric A = Accessibility, C = Copy Editing.
@@ -312,7 +315,8 @@ select is(
 select is(
   (select jsonb_build_object('state', a ->> 'state', 'reviewer', a -> 'reviewer' ->> 'name', 'reviewId', a -> 'reviewId', 'rated', a -> 'progress' -> 'criteriaRated')
      from snap, jsonb_array_elements(body -> 'data' -> 'assignments') a
-    where who = 'history-a' and a ->> 'id' = '82000000-0000-0000-0000-000000000003:a0000002-0000-0000-0000-000000000002'),
+    where who = 'history-a' and a -> 'reviewer' ->> 'userId' = 'b2000000-0000-0000-0000-000000000014'
+      and a ->> 'docId' = 'a2000000-0000-0000-0000-000000000001' and a ->> 'rubricId' = 'a0000002-0000-0000-0000-000000000002'),
   '{"state": "in_progress", "reviewer": "Rae G1", "reviewId": null, "rated": 1}',
   'work begun without an assignment is shown, with no review id before it is submitted');
 select is(
@@ -322,7 +326,7 @@ select is(
 update public.reviews set overall_comment = 'SECRET general' where id = '82000000-0000-0000-0000-000000000003';
 select is(
   (select a -> 'progress' ->> 'lastActivityAt' from jsonb_array_elements(public.coordinator_assignments_json(array['a2000000-0000-0000-0000-000000000001'::uuid])) a
-    where a ->> 'id' = '82000000-0000-0000-0000-000000000003:a0000002-0000-0000-0000-000000000002'),
+    where a -> 'reviewer' ->> 'userId' = 'b2000000-0000-0000-0000-000000000014' and a ->> 'rubricId' = 'a0000002-0000-0000-0000-000000000002'),
   public.coordinator_iso(now()), 'progress: saving only the general comments counts as activity');
 
 -- ── Who may call ─────────────────────────────────────────────

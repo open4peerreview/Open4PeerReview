@@ -197,8 +197,16 @@ describe('writes', () => {
 
   it('refuses a day that does not exist without asking the database', async () => {
     const { api, calls } = stub({})
-    expect(await api.setDueDate('as-cross', '2099-02-30')).toEqual(
-      { ok: false, error: { code: 'VALIDATION', message: 'Choose today or a later date.', field: 'dueAt' } })
+    for (const day of ['2099-02-30', '2099-13-01', '2099-00-10']) {
+      expect(await api.setDueDate('as-cross', day)).toEqual(
+        { ok: false, error: { code: 'VALIDATION', message: 'Choose today or a later date.', field: 'dueAt' } })
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('takes ids only as the API gives them out, in lowercase', async () => {
+    const { api, calls } = stub({})
+    expect(await api.approveReview(BOOK.toUpperCase())).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
     expect(calls).toEqual([])
   })
 

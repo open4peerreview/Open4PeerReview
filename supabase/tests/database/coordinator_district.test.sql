@@ -7,6 +7,9 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(16);
 
+-- Books here are sent to their author's college, as the submission form does.
+alter table public.documents alter column submission_scope set default '{organization}';
+
 -- ── Fixtures ─────────────────────────────────────────────────
 -- North and South are in the district; Far is not.
 

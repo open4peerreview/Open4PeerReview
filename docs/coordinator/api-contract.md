@@ -3,7 +3,7 @@
 Build every coordinator, district and reviewer change on `getCoordinatorApi()`. `COORDINATOR_API` in `.env.local` picks what it returns, with the same functions and shapes:
 
 - `mock`: sample data. Start here.
-- `real`: the database. The four reads, the three district functions, `acceptSubmission`, `setDueDate`, `approveReview`, `returnReview`, `recordTraining`, `logContact` and `listMyAssignments` are connected; the other functions return `NOT_IMPLEMENTED` until they are. No email is sent yet, so `approveReview`, `returnReview` and `grantAccess` return `EMAIL_NOT_SENT`. Stays off on staging and production until every function is connected.
+- `real`: the database. The four reads, the three district functions, `acceptSubmission`, `setDueDate`, `approveReview`, `returnReview`, `recordTraining`, `logContact` and `listMyAssignments` are connected; the other functions return `NOT_IMPLEMENTED` until they are. No email is sent yet, so `approveReview`, `returnReview` and `grantAccess` return `EMAIL_NOT_SENT`. Stays off on staging and production until every function is connected and schema step 3 has moved the old access rules onto access grants.
 - not set: every function returns `NOT_IMPLEMENTED`, so `/coordinator` shows the dashboard that exists today.
 
 | File | What it holds |

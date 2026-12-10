@@ -330,13 +330,13 @@ select is(
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname like 'coordinator\_%'
-      and p.proname not in ('coordinator_dashboard_snapshot', 'coordinator_accept_submission', 'coordinator_book_history',
-                            'coordinator_reviewer_search', 'coordinator_home_reviewer_work', 'coordinator_district_overview')
-      and p.proname not like 'coordinator\_set\_%' and p.proname not like 'coordinator\_approve\_%'
-      and p.proname not like 'coordinator\_return\_%' and p.proname not like 'coordinator\_record\_%'
-      and p.proname not like 'coordinator\_log\_%'
       and has_function_privilege('authenticated', p.oid, 'execute')),
-  null, 'no helper can be called by signed-in users');
+  array['coordinator_accept_submission', 'coordinator_approve_review', 'coordinator_book_history',
+        'coordinator_dashboard_snapshot', 'coordinator_district_overview', 'coordinator_grant_access',
+        'coordinator_home_reviewer_work', 'coordinator_log_contact', 'coordinator_my_assignments',
+        'coordinator_record_training', 'coordinator_return_review', 'coordinator_reviewer_search',
+        'coordinator_revoke_access', 'coordinator_set_due_date'],
+  'signed-in users can call the API functions and no helper');
 select is(
   (select count(*) from pg_proc p
     where p.proname in ('coordinator_book_history', 'coordinator_reviewer_search', 'coordinator_home_reviewer_work')

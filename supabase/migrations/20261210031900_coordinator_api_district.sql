@@ -11,6 +11,31 @@
 -- Test: supabase/tests/database/coordinator_district.test.sql
 -- Adds functions only. Safe to run more than once.
 
+-- The caller's district: their first active district grant. The views pick
+-- the same one (myDistrict).
+create or replace function public.coordinator_my_district(p_user_id uuid)
+  returns uuid
+  language plpgsql
+  stable
+  set search_path = ''
+as $$
+declare
+  v_district uuid;
+begin
+  select g.district_id into v_district
+    from public.access_grants g
+   where g.user_id = p_user_id and g.revoked_at is null and g.district_id is not null
+   order by g.granted_at, g.id
+   limit 1;
+  if v_district is null then
+    raise exception 'FORBIDDEN' using detail = 'Only a district account can do this.';
+  end if;
+  return v_district;
+end;
+$$;
+
+revoke execute on function public.coordinator_my_district(uuid) from public, anon, authenticated;
+
 create or replace function public.coordinator_district_overview()
   returns jsonb
   language plpgsql
@@ -20,22 +45,11 @@ create or replace function public.coordinator_district_overview()
 as $$
 declare
   v_user     uuid := public.coordinator_caller();
-  v_district uuid;
+  v_district uuid := public.coordinator_my_district(v_user);
   v_colleges uuid[];
   v_data     jsonb;
   v_grants   jsonb;
 begin
-  -- The first district the caller has, as the views pick it.
-  select g.district_id into v_district
-    from public.access_grants g
-   where g.user_id = v_user and g.revoked_at is null and g.district_id is not null
-   order by g.granted_at, g.id
-   limit 1;
-
-  if v_district is null then
-    raise exception 'FORBIDDEN' using detail = 'Only a district account can do this.';
-  end if;
-
   v_colleges := array(select i.id from public.institutions i where i.district_id = v_district);
   v_data := public.coordinator_colleges_data(v_user, v_colleges);
 

@@ -257,8 +257,47 @@ describe('writes', () => {
   })
 })
 
+describe('district access', () => {
+  const dana = (db = createFixtures()) => ({ data: { userId: 'dana', districtId: 'district-1', data: db }, error: null })
+
+  it('grantAccess saves in the database, returns the overview and says no email was sent', async () => {
+    const { api, calls } = stub({ coordinator_grant_access: dana() })
+    const r = await api.grantAccess({ email: 'new@example.test', institutionId: COLLEGE })
+    const mock = await createMockApi({ userId: 'dana', now }).getDistrictOverview()
+    expect(r).toEqual({ ok: true, data: mock.ok && mock.data, notices: [{ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }] })
+    expect(calls).toEqual([['coordinator_grant_access', { p_email: 'new@example.test', p_institution_id: COLLEGE }]])
+  })
+
+  it('passes on NOT_FOUND with the field the database names', async () => {
+    const { api } = stub({ coordinator_grant_access: { data: null, error: { code: 'P0001', message: 'NOT_FOUND', details: 'No account uses this email. Ask them to sign up first.', hint: 'email' } } })
+    expect(await api.grantAccess({ email: 'x@example.test', institutionId: null })).toEqual(
+      { ok: false, error: { code: 'NOT_FOUND', message: 'No account uses this email. Ask them to sign up first.', field: 'email' } })
+  })
+
+  it('revokeAccess returns the overview', async () => {
+    const { api, calls } = stub({ coordinator_revoke_access: dana() })
+    expect((await api.revokeAccess(BOOK)).ok).toBe(true)
+    expect(calls).toEqual([['coordinator_revoke_access', { p_grant_id: BOOK }]])
+  })
+
+  it('refuses ids that are not uuids without asking the database', async () => {
+    const { api, calls } = stub({})
+    expect(await api.grantAccess({ email: 'x@example.test', institutionId: 'college-a' })).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+    expect(await api.revokeAccess('g-jordan')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(calls).toEqual([])
+  })
+})
+
+describe('listMyAssignments', () => {
+  it('lists the same work as the sample data', async () => {
+    const { api, calls } = stub({ coordinator_my_assignments: { data: { userId: 'ana', data: createFixtures() }, error: null } })
+    expect(await api.listMyAssignments()).toEqual(await createMockApi({ userId: 'ana', now }).listMyAssignments())
+    expect(calls).toEqual([['coordinator_my_assignments', {}]])
+  })
+})
+
 it('answers NOT_IMPLEMENTED for functions not connected yet', async () => {
   const { api, calls } = stub({})
-  expect(await api.listMyAssignments()).toMatchObject({ ok: false, error: { code: 'NOT_IMPLEMENTED' } })
+  expect(await api.acceptDocument(BOOK)).toMatchObject({ ok: false, error: { code: 'NOT_IMPLEMENTED' } })
   expect(calls).toEqual([])
 })

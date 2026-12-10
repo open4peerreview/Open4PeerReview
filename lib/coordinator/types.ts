@@ -17,7 +17,7 @@ export interface ApiError {
   code: ErrorCode
   /** Safe to show to the user. */
   message: string
-  /** VALIDATION only: the input that is wrong. */
+  /** The input that is wrong: VALIDATION, and NOT_FOUND for grantAccess's email. */
   field?: string
   /** closeCycle only: what would be cancelled. */
   openWork?: { assignments: number; submittedReviews: number }

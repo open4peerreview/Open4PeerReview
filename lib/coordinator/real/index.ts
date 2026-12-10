@@ -21,7 +21,7 @@ export interface RealOptions {
 /** institutionId is absent from the district overview; documentId comes with writes to one book. */
 interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; data: ModelData }
 
-/** Raised by the database functions: message = the code, detail = text safe to show, hint = the field. */
+/** Raised by the database functions: message = the code, detail = text safe to show, hint = the field if any. */
 const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'VALIDATION']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** No email is sent yet, so the actions that should send one say so. */
@@ -49,7 +49,7 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     const { data, error } = await rpc(fn, args)
     if (!error) return data as T
     if ((RAISED as string[]).includes(error.message)) {
-      fail(error.message as ErrorCode, error.details || 'Something went wrong.', error.message === 'VALIDATION' && error.hint ? { field: error.hint } : {})
+      fail(error.message as ErrorCode, error.details || 'Something went wrong.', error.hint ? { field: error.hint } : {})
     }
     // Signed-out requests run as the anonymous role, which may not call these functions.
     if (error.code === '42501') fail('NOT_AUTHENTICATED', 'Please sign in.')
@@ -146,9 +146,21 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     reassign: notImplemented,
     closeCycle: notImplemented,
     getDistrictOverview: () => run(async () => (await read('coordinator_district_overview', {})).views.overview()),
-    grantAccess: notImplemented,
-    revokeAccess: notImplemented,
-    listMyAssignments: notImplemented,
+    grantAccess: (input) => run(async () => {
+      if (input.institutionId !== null && !UUID.test(input.institutionId)) fail('FORBIDDEN', 'This college is not in your district.')
+      const s = await read('coordinator_grant_access', { p_email: input.email, p_institution_id: input.institutionId })
+      return s.views.overview()
+    }, [NO_EMAIL]),
+
+    revokeAccess: (grantId) => run(async () => {
+      if (!UUID.test(grantId)) fail('NOT_FOUND', 'Access not found.')
+      return (await read('coordinator_revoke_access', { p_grant_id: grantId })).views.overview()
+    }),
+
+    listMyAssignments: () => run(async () => {
+      const s = await read('coordinator_my_assignments', {})
+      return s.views.mine().map(s.views.myView)
+    }),
     acceptDocument: notImplemented,
     declineDocument: notImplemented,
   }

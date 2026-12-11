@@ -162,8 +162,10 @@ facts as (
     from asg x
     left join public.reviews rv
       on rv.document_id = x.document_id and rv.reviewer_id = x.reviewer_id and rv.rubric_id = x.rubric
+    -- The old decline is for the whole book: work assigned after it is new.
     left join public.review_declines old_decline
       on old_decline.document_id = x.document_id and old_decline.reviewer_id = x.reviewer_id
+     and old_decline.created_at >= x.created_at
     -- A criterion saved on two rows counts once, as last saved, and not if that
     -- save is empty. One criterion can hold several levels.
     left join lateral (

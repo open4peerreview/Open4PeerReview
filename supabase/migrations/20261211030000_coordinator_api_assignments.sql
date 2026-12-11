@@ -144,6 +144,18 @@ begin
     v_paid_by := p_paid_by;
   end if;
 
+  -- The old page declines a whole book in review_declines and leaves the rows
+  -- open. Mark them declined, as the dashboard shows them, so they no longer
+  -- hold the one open row this person may have per rubric.
+  if p_reviewer_id is not null then
+    update public.document_assignments a
+       set declined_at = rd.created_at
+      from public.review_declines rd
+     where a.document_id = p_document_id and a.reviewer_id = p_reviewer_id
+       and rd.document_id = a.document_id and rd.reviewer_id = a.reviewer_id and rd.created_at >= a.created_at
+       and a.declined_at is null and a.removed_at is null and a.cancelled_at is null;
+  end if;
+
   begin
     insert into public.document_assignments (
       document_id, rubric_id, page_scope, due_at, reviewer_id, invitee_name, invitee_email, assigned_by,
@@ -177,10 +189,12 @@ create or replace function public.coordinator_assign_reviewer(p_document_id uuid
 as $$
 declare
   v_user    uuid := public.coordinator_caller();
-  v_college uuid := public.coordinator_book_college(v_user, p_document_id);
+  v_college uuid;
   v_row     public.document_assignments;
 begin
+  -- Lock the book before checking its college, so the college cannot change in between.
   perform 1 from public.documents d where d.id = p_document_id for update;
+  v_college := public.coordinator_book_college(v_user, p_document_id);
   -- 1. An accepted, open book that uses this rubric.
   perform public.coordinator_require_active(p_document_id);
   if not exists (select 1 from public.document_rubrics dr where dr.document_id = p_document_id and dr.rubric_id = p_rubric_id) then
@@ -304,12 +318,13 @@ create or replace function public.coordinator_close_cycle(p_document_id uuid, p_
 as $$
 declare
   v_user    uuid := public.coordinator_caller();
-  v_college uuid := public.coordinator_book_college(v_user, p_document_id);
+  v_college uuid;
   v_work    jsonb;
   v_open    jsonb;
   v_nobody  int;
 begin
   perform 1 from public.documents d where d.id = p_document_id for update;
+  v_college := public.coordinator_book_college(v_user, p_document_id);
   perform public.coordinator_require_active(p_document_id);
   -- Each rubric of an old whole-book assignment can then end on its own.
   perform public.coordinator_split_assignment(a.id)

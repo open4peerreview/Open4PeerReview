@@ -6,7 +6,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(48);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -75,6 +75,13 @@ insert into public.document_assignments (id, document_id, reviewer_id, assigned_
    'ba000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', '2026-12-02 09:00+00', null, null, '2026-12-02 08:02+00'),
   ('9a000000-0000-0000-0000-000000000012', 'aa000000-0000-0000-0000-000000000004', 'ba000000-0000-0000-0000-000000000012',
    'ba000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', '2026-12-02 09:00+00', null, null, '2026-12-02 08:03+00');
+
+-- Ria Nowhere: asked for C of Open on the old page, then declined the book there.
+insert into public.document_assignments (id, document_id, reviewer_id, assigned_by, rubric_id, created_at) values
+  ('9a000000-0000-0000-0000-000000000005', 'aa000000-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000015',
+   'ba000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', '2026-12-02 08:05+00');
+insert into public.review_declines (document_id, reviewer_id, note, created_at) values
+  ('aa000000-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000015', 'Busy', '2026-12-03 08:00+00');
 
 -- Ria Three's review was moved from another console onto the old path; the
 -- notes count as work.
@@ -175,6 +182,9 @@ select is(pg_temp.assign('aa000000-0000-0000-0000-000000000001', 'a0000001-0000-
   'CONFLICT: This person already has, or had, a review for this rubric.', 'assign: not the same rubric twice');
 select is(pg_temp.assign('aa000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000012'),
   'CONFLICT: This person already has, or had, a review for this rubric.', 'assign: an old whole-book assignment counts');
+
+select is(pg_temp.assign('aa000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', 'ba000000-0000-0000-0000-000000000015', 'unpaid'),
+  'no error', 'assign: someone who declined on the old page can be asked again');
 
 -- Another college: who pays, and the home college's approval.
 select is(pg_temp.assign('aa000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000014'),

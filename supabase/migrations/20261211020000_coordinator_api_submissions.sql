@@ -101,7 +101,7 @@ create or replace function public.coordinator_update_submission(p_document_id uu
 as $$
 declare
   v_user     uuid := public.coordinator_caller();
-  v_college  uuid := public.coordinator_book_college(v_user, p_document_id);
+  v_college  uuid;
   v_doc      public.documents;
   v_next     public.documents;
   v_old_ids  uuid[];
@@ -110,7 +110,10 @@ declare
   v_text     text;
   v_field    record;
 begin
-  select * into v_doc from public.documents d where d.id = p_document_id for update;
+  -- Lock the book before checking its college, so the college cannot change in between.
+  perform 1 from public.documents d where d.id = p_document_id for update;
+  v_college := public.coordinator_book_college(v_user, p_document_id);
+  select * into v_doc from public.documents d where d.id = p_document_id;
   if v_doc.cycle_closed_at is not null then
     raise exception 'CONFLICT' using detail = 'This cycle is closed.';
   end if;

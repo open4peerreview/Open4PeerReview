@@ -6,7 +6,7 @@
 // Server side only: ../index.ts gives it a client made from the request's cookies.
 import type { CoordinatorApi } from '../api'
 import type { ModelData } from '../model'
-import type { ErrorCode, Id, Notice, Result } from '../types'
+import type { AssignInput, ErrorCode, Id, Notice, Result } from '../types'
 import { createViews, fail, Fail } from '../views'
 
 interface RpcError { code?: string; message: string; details?: string | null; hint?: string | null }
@@ -41,6 +41,22 @@ const day = (x: string | null, field: string, message: string) => (x === null ||
 const notImplemented = <T>(): Promise<Result<T>> => Promise.resolve({
   ok: false, error: { code: 'NOT_IMPLEMENTED', message: 'This part of the coordinator dashboard is not available yet.' },
 })
+
+/** The person of assignReviewer and reassign, as the database functions take it. */
+const person = ({ reviewer, compensation }: Pick<AssignInput, 'reviewer' | 'compensation'>) => {
+  if ('userId' in reviewer && !UUID.test(reviewer.userId)) fail('NOT_FOUND', 'Person not found.')
+  if ('email' in reviewer && reviewer.institutionId !== null && !UUID.test(reviewer.institutionId)) {
+    fail('VALIDATION', 'Choose a college from the list.', { field: 'institutionId' })
+  }
+  return {
+    p_reviewer_id: 'userId' in reviewer ? reviewer.userId : null,
+    p_name: 'email' in reviewer ? reviewer.name : null,
+    p_email: 'email' in reviewer ? reviewer.email : null,
+    p_institution_id: 'email' in reviewer ? reviewer.institutionId : null,
+    p_paid_by: compensation?.paidBy ?? null,
+    p_home_approval_confirmed: compensation?.homeApprovalConfirmed ?? false,
+  }
+}
 
 export function createRealApi({ rpc, now = () => new Date().toISOString() }: RealOptions): CoordinatorApi {
   const run = async <T>(work: () => Promise<T>, notices: Notice[] = []): Promise<Result<T>> => {
@@ -126,7 +142,15 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
       return writeBook('coordinator_update_submission', { p_document_id: documentId, p_changes: changes })
     }),
 
-    assignReviewer: notImplemented,
+    assignReviewer: (input) => run(async () => {
+      if (!UUID.test(input.documentId)) fail('NOT_FOUND', 'Book not found.')
+      if (!UUID.test(input.rubricId)) fail('NOT_FOUND', 'This book does not use this rubric.')
+      return writeBook('coordinator_assign_reviewer', {
+        p_document_id: input.documentId, p_rubric_id: input.rubricId, p_pages: input.pages,
+        p_due_at: day(input.dueAt, 'dueAt', 'Choose today or a later date.'), ...person(input),
+      })
+    }, [NO_EMAIL]),
+
     setDueDate: (assignmentId, dueAt) => run(() => writeBook('coordinator_set_due_date', {
       p_assignment_id: assignmentId, p_due_at: day(dueAt, 'dueAt', 'Choose today or a later date.'),
     })),
@@ -166,9 +190,24 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
       return null
     }),
 
-    removeReviewer: notImplemented,
-    reassign: notImplemented,
-    closeCycle: notImplemented,
+    removeReviewer: (assignmentId) => run(() => writeBook('coordinator_remove_reviewer', { p_assignment_id: assignmentId })),
+
+    reassign: (assignmentId, input) => run(() => writeBook('coordinator_reassign', { p_assignment_id: assignmentId, ...person(input) }), [NO_EMAIL]),
+
+    closeCycle: (documentId, options) => run(async () => {
+      if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      try {
+        return await writeBook('coordinator_close_cycle', { p_document_id: documentId, p_cancel_open_work: options?.cancelOpenWork ?? false })
+      } catch (e) {
+        // The database sends what would be cancelled in the hint, which call() took for a field.
+        if (e instanceof Fail && e.error.code === 'CONFLICT' && e.error.field?.startsWith('{')) {
+          const { field, ...error } = e.error
+          fail('CONFLICT', error.message, { openWork: JSON.parse(field) })
+        }
+        throw e
+      }
+    }),
+
     getDistrictOverview: () => run(async () => (await read('coordinator_district_overview', {})).views.overview()),
     grantAccess: (input) => run(async () => {
       if (input.institutionId !== null && !UUID.test(input.institutionId)) fail('FORBIDDEN', 'This college is not in your district.')

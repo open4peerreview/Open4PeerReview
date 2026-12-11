@@ -87,6 +87,33 @@ as $$
    limit 1;
 $$;
 
+-- Pages chosen for a task: null (the whole book), or some of Book.pages.
+create or replace function public.coordinator_check_pages(p_document_id uuid, p_pages text[])
+  returns void
+  language plpgsql
+  stable
+  set search_path = ''
+as $$
+declare
+  v_pages jsonb;
+begin
+  if p_pages is null then
+    return;
+  end if;
+  select public.coordinator_pages(d.platform, coalesce(d.source_url, d.file_url), d.pages) into v_pages
+    from public.documents d where d.id = p_document_id;
+  if v_pages = '[]' then
+    raise exception 'VALIDATION' using detail = 'Pages cannot be chosen for this book.', hint = 'pages';
+  end if;
+  if cardinality(p_pages) = 0
+     or exists (select 1 from unnest(p_pages) p
+                 where not exists (select 1 from jsonb_array_elements(v_pages) x where x ->> 'url' = p)) then
+    raise exception 'VALIDATION' using detail = 'Choose at least one page of this book.', hint = 'pages';
+  end if;
+end;
+$$;
+
+revoke execute on function public.coordinator_check_pages(uuid, text[]) from public, anon, authenticated;
 revoke execute on function public.coordinator_envelope(uuid, uuid, uuid) from public, anon, authenticated;
 revoke execute on function public.coordinator_require_active(uuid) from public, anon, authenticated;
 revoke execute on function public.coordinator_assignment_row(text) from public, anon, authenticated;
@@ -295,7 +322,6 @@ declare
   v_user  uuid := public.coordinator_caller();
   v_row   public.document_assignments;
   v_view  jsonb;
-  v_pages jsonb;
 begin
   if p_kind = 'availability_asked' then
     perform public.coordinator_book_college(v_user, p_document_id);
@@ -303,18 +329,7 @@ begin
     if not exists (select 1 from public.document_rubrics dr where dr.document_id = p_document_id and dr.rubric_id = p_rubric_id) then
       raise exception 'NOT_FOUND' using detail = 'This book does not use this rubric.';
     end if;
-    if p_pages is not null then
-      select public.coordinator_pages(d.platform, coalesce(d.source_url, d.file_url), d.pages) into v_pages
-        from public.documents d where d.id = p_document_id;
-      if v_pages = '[]' then
-        raise exception 'VALIDATION' using detail = 'Pages cannot be chosen for this book.', hint = 'pages';
-      end if;
-      if cardinality(p_pages) = 0
-         or exists (select 1 from unnest(p_pages) p
-                     where not exists (select 1 from jsonb_array_elements(v_pages) x where x ->> 'url' = p)) then
-        raise exception 'VALIDATION' using detail = 'Choose at least one page of this book.', hint = 'pages';
-      end if;
-    end if;
+    perform public.coordinator_check_pages(p_document_id, p_pages);
     insert into public.coordinator_events (document_id, rubric_id, actor_id, type, details)
     values (p_document_id, p_rubric_id, v_user, p_kind,
             jsonb_build_object('pages', to_jsonb(p_pages), 'dueAt', to_char(p_due_at, 'YYYY-MM-DD')));

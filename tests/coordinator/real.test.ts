@@ -294,6 +294,54 @@ describe('submissions', () => {
   })
 })
 
+describe('assignments', () => {
+  const NO_EMAIL = [{ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }]
+  const book = () => answer(withBook('doc-active'), BOOK)
+
+  it('assignReviewer sends an account or an invitation, and says no email was sent', async () => {
+    const { api, calls } = stub({ coordinator_assign_reviewer: book() })
+    const r = await api.assignReviewer({ documentId: BOOK, rubricId: COLLEGE, pages: null, dueAt: '2099-01-01', reviewer: { userId: COLLEGE } })
+    expect(r.ok && [r.data.id, r.notices]).toEqual([BOOK, NO_EMAIL])
+    await api.assignReviewer({ documentId: BOOK, rubricId: COLLEGE, pages: ['https://x.test/1'], dueAt: null,
+      reviewer: { name: 'New', email: 'new@example.test', institutionId: null }, compensation: { paidBy: 'unpaid', homeApprovalConfirmed: false } })
+    const shared = { p_document_id: BOOK, p_rubric_id: COLLEGE }
+    expect(calls).toEqual([
+      ['coordinator_assign_reviewer', { ...shared, p_pages: null, p_due_at: '2099-01-01', p_reviewer_id: COLLEGE, p_name: null, p_email: null,
+        p_institution_id: null, p_paid_by: null, p_home_approval_confirmed: false }],
+      ['coordinator_assign_reviewer', { ...shared, p_pages: ['https://x.test/1'], p_due_at: null, p_reviewer_id: null, p_name: 'New',
+        p_email: 'new@example.test', p_institution_id: null, p_paid_by: 'unpaid', p_home_approval_confirmed: false }],
+    ])
+  })
+
+  it('removeReviewer and reassign show the book; only reassign says no email was sent', async () => {
+    const { api, calls } = stub({ coordinator_remove_reviewer: book(), coordinator_reassign: book() })
+    const removed = await api.removeReviewer(`${BOOK}:${COLLEGE}`)
+    const moved = await api.reassign(BOOK, { reviewer: { userId: COLLEGE } })
+    expect([removed.ok && removed.notices, moved.ok && moved.notices]).toEqual([[], NO_EMAIL])
+    expect(calls.map((c) => c[0])).toEqual(['coordinator_remove_reviewer', 'coordinator_reassign'])
+    expect(calls[1][1]).toMatchObject({ p_assignment_id: BOOK, p_reviewer_id: COLLEGE })
+  })
+
+  it('closeCycle passes on what would be cancelled', async () => {
+    const { api, calls } = stub({ coordinator_close_cycle: { data: null, error: { code: 'P0001', message: 'CONFLICT', details: 'Some work is not finished.', hint: '{"assignments": 2, "submittedReviews": 1}' } } })
+    expect(await api.closeCycle(BOOK)).toEqual({ ok: false, error: { code: 'CONFLICT', message: 'Some work is not finished.', openWork: { assignments: 2, submittedReviews: 1 } } })
+    expect(calls).toEqual([['coordinator_close_cycle', { p_document_id: BOOK, p_cancel_open_work: false }]])
+    const closed = await stub({ coordinator_close_cycle: book() }).api.closeCycle(BOOK, { cancelOpenWork: true })
+    expect(closed.ok && closed.notices).toEqual([])
+  })
+
+  it('refuses ids that are not uuids without asking the database', async () => {
+    const { api, calls } = stub({})
+    const input = { documentId: BOOK, rubricId: COLLEGE, pages: null, dueAt: null }
+    expect(await api.assignReviewer({ ...input, documentId: 'doc-1', reviewer: { userId: COLLEGE } })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.assignReviewer({ ...input, reviewer: { userId: 'ana' } })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.assignReviewer({ ...input, reviewer: { name: 'N', email: 'n@example.test', institutionId: 'college-a' } }))
+      .toMatchObject({ ok: false, error: { code: 'VALIDATION', field: 'institutionId' } })
+    expect(await api.closeCycle('doc-1')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(calls).toEqual([])
+  })
+})
+
 describe('district access', () => {
   const dana = (db = createFixtures()) => ({ data: { userId: 'dana', districtId: 'district-1', data: db }, error: null })
 

@@ -15,10 +15,14 @@ export default async function FeedbackPage({
 }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
-
   const { documentId } = await params
   const { view } = await searchParams
+
+  // Signed out (e.g. from an emailed link): come back here after sign-in.
+  if (!user) {
+    const back = `/author/feedback/${encodeURIComponent(documentId)}${view ? `?view=${encodeURIComponent(view)}` : ''}`
+    redirect(`/login?${new URLSearchParams({ next: back })}`)
+  }
 
   try {
     const data = await getDocumentFeedback(supabase, documentId)

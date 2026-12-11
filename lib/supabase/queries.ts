@@ -408,7 +408,7 @@ export async function updateDraftMetadata(
   if (error) throw error
 }
 
-/** Assign specific reviewers to a document (upserts, ignores duplicates) */
+/** Assign specific reviewers to a document. A reviewer who already has an assignment on it is skipped. */
 export async function createDocumentAssignments(
   supabase: Client,
   documentId: string,
@@ -417,18 +417,27 @@ export async function createDocumentAssignments(
 ) {
   if (reviewerIds.length === 0) return
 
-  const { error } = await supabase
+  // A reviewer can hold one assignment per rubric, so there is no single row to upsert on.
+  const { data: existing, error: readError } = await supabase
     .from('document_assignments')
-    .upsert(
-      reviewerIds.map(reviewerId => ({
+    .select('reviewer_id')
+    .eq('document_id', documentId)
+    .in('reviewer_id', reviewerIds)
+  if (readError) throw readError
+
+  const taken = new Set((existing ?? []).map(a => a.reviewer_id))
+  const newIds = reviewerIds.filter(id => !taken.has(id))
+  if (newIds.length > 0) {
+    const { error } = await supabase
+      .from('document_assignments')
+      .insert(newIds.map(reviewerId => ({
         document_id: documentId,
         reviewer_id: reviewerId,
         assigned_by: assignedBy,
-      })),
-      { onConflict: 'document_id,reviewer_id', ignoreDuplicates: true }
-    )
-
-  if (error) throw error
+      })))
+    // 23505: assigned at the same moment by another request, which is fine.
+    if (error && error.code !== '23505') throw error
+  }
 
   // Every rubric assigned to the document gets its own review row per reviewer —
   // matches the reviews table's real uq_review constraint on (document_id, rubric_id, reviewer_id).

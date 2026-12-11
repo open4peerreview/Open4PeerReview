@@ -2,7 +2,6 @@
 // access and returns one college as a snapshot (ModelData). The views shared with the sample data
 // (../views.ts) turn the snapshot into the contract's shapes. Each write calls one database
 // function, which changes the data and returns the college's snapshot in the same transaction.
-// Functions not connected yet answer NOT_IMPLEMENTED.
 // Server side only: ../index.ts gives it a client made from the request's cookies.
 import type { CoordinatorApi } from '../api'
 import type { ModelData } from '../model'
@@ -21,8 +20,9 @@ export interface RealOptions {
 /**
  * institutionId is absent from the district overview; documentId comes with writes to one book.
  * invited: an email should have gone to someone without an account.
+ * accepted: the assignments acceptDocument just accepted.
  */
-interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; invited?: boolean; data: ModelData }
+interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; invited?: boolean; accepted?: Id[]; data: ModelData }
 
 /** Raised by the database functions: message = the code, detail = text safe to show, hint = the field if any. */
 const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'VALIDATION']
@@ -38,9 +38,6 @@ const isDay = (x: string) => {
 /** A day the database can read, or VALIDATION for the field. */
 const day = (x: string | null, field: string, message: string) => (x === null || isDay(x) ? x : fail('VALIDATION', message, { field }))
 
-const notImplemented = <T>(): Promise<Result<T>> => Promise.resolve({
-  ok: false, error: { code: 'NOT_IMPLEMENTED', message: 'This part of the coordinator dashboard is not available yet.' },
-})
 
 /** The person of assignReviewer and reassign, as the database functions take it. */
 const person = ({ reviewer, compensation }: Pick<AssignInput, 'reviewer' | 'compensation'>) => {
@@ -224,7 +221,16 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
       const s = await read('coordinator_my_assignments', {})
       return s.views.mine().map(s.views.myView)
     }),
-    acceptDocument: notImplemented,
-    declineDocument: notImplemented,
+    acceptDocument: (documentId) => run(async () => {
+      if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      const s = await read('coordinator_accept_document', { p_document_id: documentId })
+      return s.views.mine().filter((a) => s.accepted?.includes(a.id)).map(s.views.myView)
+    }),
+
+    declineDocument: (documentId, note) => run(async () => {
+      if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      await call('coordinator_decline_document', { p_document_id: documentId, p_note: note })
+      return null
+    }, [NO_EMAIL]),
   }
 }

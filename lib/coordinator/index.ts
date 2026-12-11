@@ -18,7 +18,7 @@ const store = globalThis as typeof globalThis & { __coordinatorMock?: ModelData 
 
 /**
  * COORDINATOR_API picks the backend:
- *   real  the database, as the signed-in user. Stays off until every function is connected.
+ *   real  the database, as the signed-in user. Stays off until schema step 3 moves the old access rules onto access grants.
  *   mock  sample data. Never on the production site.
  *   unset nothing, so /coordinator keeps the dashboard that exists today.
  */

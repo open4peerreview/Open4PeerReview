@@ -381,8 +381,26 @@ describe('listMyAssignments', () => {
   })
 })
 
-it('answers NOT_IMPLEMENTED for functions not connected yet', async () => {
-  const { api, calls } = stub({})
-  expect(await api.acceptDocument(BOOK)).toMatchObject({ ok: false, error: { code: 'NOT_IMPLEMENTED' } })
-  expect(calls).toEqual([])
+describe('answering', () => {
+  it('acceptDocument returns only the work just accepted', async () => {
+    const db = createFixtures()
+    const mine = db.assignments.filter((a) => a.reviewer.userId === 'ana' && !a.endedAt)
+    const { api, calls } = stub({ coordinator_accept_document: { data: { userId: 'ana', accepted: [mine[0].id], data: db }, error: null } })
+    const r = await api.acceptDocument(BOOK)
+    expect(r.ok && r.data.map((a) => a.assignmentId)).toEqual([mine[0].id])
+    expect(calls).toEqual([['coordinator_accept_document', { p_document_id: BOOK }]])
+  })
+
+  it('declineDocument sends the note and says no email was sent', async () => {
+    const { api, calls } = stub({ coordinator_decline_document: { data: null, error: null } })
+    expect(await api.declineDocument(BOOK, 'Too busy')).toEqual({ ok: true, data: null, notices: [{ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }] })
+    expect(calls).toEqual([['coordinator_decline_document', { p_document_id: BOOK, p_note: 'Too busy' }]])
+  })
+
+  it('refuses ids that are not uuids without asking the database', async () => {
+    const { api, calls } = stub({})
+    expect(await api.acceptDocument('doc-1')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.declineDocument('doc-1', 'x')).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(calls).toEqual([])
+  })
 })

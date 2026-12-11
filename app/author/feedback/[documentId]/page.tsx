@@ -11,14 +11,24 @@ export default async function FeedbackPage({
   searchParams,
 }: {
   params: Promise<{ documentId: string }>
-  searchParams: Promise<{ view?: string }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
-
   const { documentId } = await params
-  const { view } = await searchParams
+  const query = await searchParams
+  const view = typeof query.view === 'string' ? query.view : undefined
+
+  // Signed out (e.g. from an emailed link): come back to this exact page,
+  // query included (view, from, rubric), after sign-in.
+  if (!user) {
+    const kept = new URLSearchParams()
+    for (const [key, value] of Object.entries(query)) {
+      for (const v of [value ?? []].flat()) kept.append(key, v)
+    }
+    const back = `/author/feedback/${encodeURIComponent(documentId)}${kept.size ? `?${kept}` : ''}`
+    redirect(`/login?${new URLSearchParams({ next: back })}`)
+  }
 
   try {
     const data = await getDocumentFeedback(supabase, documentId)

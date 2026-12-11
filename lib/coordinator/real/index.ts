@@ -18,8 +18,11 @@ export interface RealOptions {
   now?: () => string
 }
 
-/** institutionId is absent from the district overview; documentId comes with writes to one book. */
-interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; data: ModelData }
+/**
+ * institutionId is absent from the district overview; documentId comes with writes to one book.
+ * invited: an email should have gone to someone without an account.
+ */
+interface Snapshot { userId: Id; institutionId: Id; documentId?: Id | null; invited?: boolean; data: ModelData }
 
 /** Raised by the database functions: message = the code, detail = text safe to show, hint = the field if any. */
 const RAISED: ErrorCode[] = ['NOT_AUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'VALIDATION']
@@ -104,8 +107,25 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
       return s.views.homeReviewerWork(s.institutionId)
     }),
 
-    registerSubmission: notImplemented,
-    updateSubmission: notImplemented,
+    registerSubmission: (documentId, input) => {
+      const notices: Notice[] = []
+      return run(async () => {
+        if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+        if (!UUID.test(input.institutionId)) fail('FORBIDDEN', 'You do not have access to this college.')
+        const s = await read('coordinator_register_submission', {
+          p_document_id: documentId, p_author_email: input.authorEmail, p_institution_id: input.institutionId,
+        })
+        if (s.invited) notices.push(NO_EMAIL)
+        return s.views.book(s.views.managed(documentId))
+      }, notices)
+    },
+
+    // Fields left out (undefined) are not sent, so they do not change.
+    updateSubmission: (documentId, changes) => run(async () => {
+      if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
+      return writeBook('coordinator_update_submission', { p_document_id: documentId, p_changes: changes })
+    }),
+
     assignReviewer: notImplemented,
     setDueDate: (assignmentId, dueAt) => run(() => writeBook('coordinator_set_due_date', {
       p_assignment_id: assignmentId, p_due_at: day(dueAt, 'dueAt', 'Choose today or a later date.'),

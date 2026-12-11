@@ -338,8 +338,9 @@ select is(
   array['coordinator_accept_submission', 'coordinator_approve_review', 'coordinator_book_history',
         'coordinator_dashboard_snapshot', 'coordinator_district_overview', 'coordinator_grant_access',
         'coordinator_home_reviewer_work', 'coordinator_log_contact', 'coordinator_my_assignments',
-        'coordinator_record_training', 'coordinator_return_review', 'coordinator_reviewer_search',
-        'coordinator_revoke_access', 'coordinator_set_due_date'],
+        'coordinator_record_training', 'coordinator_register_submission', 'coordinator_return_review',
+        'coordinator_reviewer_search', 'coordinator_revoke_access', 'coordinator_set_due_date',
+        'coordinator_update_submission'],
   'signed-in users can call the API functions and no helper');
 select is(
   (select count(*) from pg_proc p

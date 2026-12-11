@@ -265,6 +265,35 @@ describe('writes', () => {
   })
 })
 
+describe('submissions', () => {
+  const NO_EMAIL = [{ code: 'EMAIL_NOT_SENT', message: 'Saved, but the email could not be sent.' }]
+  const invited = (yes: boolean) => ({ data: { ...answer(withBook('doc-new'), BOOK).data, invited: yes }, error: null })
+
+  it('registerSubmission says no email was sent only when the author was invited', async () => {
+    const first = stub({ coordinator_register_submission: invited(true) })
+    const r = await first.api.registerSubmission(BOOK, { authorEmail: 'new@example.test', institutionId: COLLEGE })
+    expect(r.ok && [r.data.id, r.notices]).toEqual([BOOK, NO_EMAIL])
+    expect(first.calls).toEqual([['coordinator_register_submission', { p_document_id: BOOK, p_author_email: 'new@example.test', p_institution_id: COLLEGE }]])
+    const joined = await stub({ coordinator_register_submission: invited(false) }).api.registerSubmission(BOOK, { authorEmail: 'a@example.test', institutionId: COLLEGE })
+    expect(joined.ok && joined.notices).toEqual([])
+  })
+
+  it('updateSubmission sends only the fields given', async () => {
+    const { api, calls } = stub({ coordinator_update_submission: answer(withBook('doc-new'), BOOK) })
+    const r = await api.updateSubmission(BOOK, { title: 'New title', thirdPartyDisclosure: null, sourceUrl: undefined })
+    expect(r.ok && r.data.id).toBe(BOOK)
+    expect(JSON.parse(JSON.stringify(calls))).toEqual([['coordinator_update_submission', { p_document_id: BOOK, p_changes: { title: 'New title', thirdPartyDisclosure: null } }]])
+  })
+
+  it('refuses ids that are not uuids without asking the database', async () => {
+    const { api, calls } = stub({})
+    expect(await api.registerSubmission('doc-new', { authorEmail: 'a@example.test', institutionId: COLLEGE })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(await api.registerSubmission(BOOK, { authorEmail: 'a@example.test', institutionId: 'college-a' })).toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } })
+    expect(await api.updateSubmission('doc-new', { title: 'x' })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } })
+    expect(calls).toEqual([])
+  })
+})
+
 describe('district access', () => {
   const dana = (db = createFixtures()) => ({ data: { userId: 'dana', districtId: 'district-1', data: db }, error: null })
 

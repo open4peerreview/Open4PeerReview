@@ -213,6 +213,8 @@ export function CoordinatorDashboardClient({
   const [candidates, setCandidates] = useState<ReviewerCandidate[]>([])
   const [candidatesLoading, setCandidatesLoading] = useState(false)
   const [assignError, setAssignError] = useState<ApiError | null>(null)
+  // Kept apart from assignError so a later successful search clears it.
+  const [searchError, setSearchError] = useState<ApiError | null>(null)
   const [assignSubmitting, setAssignSubmitting] = useState<'assign' | 'ask' | null>(null)
   const [rowBusy, setRowBusy] = useState<Record<string, AssignmentAction | undefined>>({})
   const [draft, setDraft] = useState<DraftState | null>(null)
@@ -345,6 +347,7 @@ export function CoordinatorDashboardClient({
     setFilters({})
     setCandidates([])
     setAssignError(null)
+    setSearchError(null)
     setAssign({ book, rubric, reassigning })
   }, [])
 
@@ -357,8 +360,8 @@ export function CoordinatorDashboardClient({
       const result = await searchReviewers({ documentId: assign.book.id, rubricId: assign.rubric.rubricId, ...filters })
       if (seq !== searchSeq.current) return
       setCandidatesLoading(false)
-      if (result.ok) setCandidates(result.data)
-      else { setCandidates([]); setAssignError(result.error) }
+      if (result.ok) { setCandidates(result.data); setSearchError(null) }
+      else { setCandidates([]); setSearchError(result.error) }
     }, 250)
     return () => clearTimeout(timer)
   }, [assign, filters])
@@ -667,7 +670,7 @@ export function CoordinatorDashboardClient({
           onAssign={input => { void handleAssign(input) }}
           onAskAvailability={input => { void handleAsk(input) }}
           submitting={assignSubmitting}
-          error={assignError}
+          error={assignError ?? searchError}
         />
       )}
 

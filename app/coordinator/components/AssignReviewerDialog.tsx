@@ -83,8 +83,17 @@ export function AssignReviewerDialog({
   const compReady = !needsComp || (comp.paidBy !== null && (comp.paidBy !== 'home_institution' || comp.homeApprovalConfirmed))
   const inviteReady = invite !== null && invite.name.trim() !== '' && invite.email.trim() !== ''
   const canAssign = (invite ? inviteReady : single !== null) && compReady && (pages === null || pages.length > 0)
-  const fieldError = (...fields: string[]) => (error?.code === 'VALIDATION' && error.field && fields.includes(error.field) ? error.message : undefined)
-  const generalError = error && !(error.code === 'VALIDATION' && error.field) ? error : null
+
+  // An error describes the inputs it was sent with. Remember them when the error
+  // arrives, and stop showing it once the coordinator changes any of them, so a
+  // corrected field does not keep its old message until the next submit.
+  const inputsKey = JSON.stringify([selectedIds, pages, dueAt, comp, invite])
+  const [errorFor, setErrorFor] = useState({ error, inputsKey })
+  if (errorFor.error !== error) setErrorFor({ error, inputsKey })
+  const shownError = error && errorFor.inputsKey === inputsKey ? error : null
+
+  const fieldError = (...fields: string[]) => (shownError?.code === 'VALIDATION' && shownError.field && fields.includes(shownError.field) ? shownError.message : undefined)
+  const generalError = shownError && !(shownError.code === 'VALIDATION' && shownError.field) ? shownError : null
 
   const toggle = (c: ReviewerCandidate) => {
     setInvite(null)

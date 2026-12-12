@@ -14,6 +14,14 @@ import { Banner } from '@/components/ui/Banner'
 
 const OTHER = '__other__'
 
+/**
+ * The listed subject areas. The list's own "other" is left out: the single "Other"
+ * option below (OTHER) stands for it and opens the free-text field, as in SubmissionModal.
+ */
+const SUBJECT_ENTRIES = (Object.entries(EXPERT_DOMAIN_LABELS) as [ExpertDomain, string][])
+  .filter(([key]) => key !== 'other')
+const SUBJECT_LABELS = Object.fromEntries(SUBJECT_ENTRIES) as Record<ExpertDomain, string>
+
 /** The label the contract shows → the key it stores. */
 function keyOfLabel<K extends string>(labels: Record<K, string>, label: string): K | null {
   const hit = (Object.entries(labels) as [K, string][]).find(([, l]) => l === label)
@@ -33,7 +41,7 @@ interface FormState {
 }
 
 function initialState(book: Book): FormState {
-  const subjectKey = keyOfLabel(EXPERT_DOMAIN_LABELS, book.discipline)
+  const subjectKey = keyOfLabel(SUBJECT_LABELS, book.discipline)
   return {
     title: book.title,
     authors: book.authors,
@@ -150,7 +158,7 @@ export function EditSubmissionDialog({ open, onClose, book, rubrics, onSave }: E
             <div className="grid gap-5 sm:grid-cols-2">
               <Select label="Subject area" value={form.subject} error={fieldError('subjectMatter')} onChange={e => set('subject', e.target.value)}>
                 <option value="">Choose a subject area</option>
-                {(Object.entries(EXPERT_DOMAIN_LABELS) as [ExpertDomain, string][]).map(([key, label]) => (
+                {SUBJECT_ENTRIES.map(([key, label]) => (
                   <option key={key} value={key}>{label}</option>
                 ))}
                 <option value={OTHER}>Other</option>

@@ -469,7 +469,7 @@ export function CoordinatorDashboardClient({
                   <EmptyState message="Nothing here yet." sub={`No books are ${TAB_ITEMS.find(t => t.id === activeTab)?.label.toLowerCase()}.`} />
                 ) : shown.length === 0 ? (
                   <div className="flex flex-col items-center gap-3">
-                    <EmptyState message="Nothing matches." sub="Try another search, or show every book." />
+                    <EmptyState className="w-full" message="Nothing matches." sub="Try another search, or show every book." />
                     {filtered && (
                       <Button size="sm" variant="secondary" onClick={() => { setSearch(''); setNeedsMe(false) }}>
                         Clear search and filter

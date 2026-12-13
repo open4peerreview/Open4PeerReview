@@ -1,5 +1,6 @@
 import type { CycleEvent, EventType } from '@/lib/coordinator/types'
 import { Banner } from '@/components/ui/Banner'
+import { formatDay } from './coordinatorFormat'
 
 function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ')
@@ -37,8 +38,13 @@ const EVENTS: Record<EventType, { kind: Kind; text: (e: CycleEvent) => string }>
   assignment_accepted:  { kind: 'reviewer',   text: () => 'accepted the review' },
   assignment_declined:  { kind: 'reviewer',   text: () => 'declined the review' },
   reviewer_removed:     { kind: 'assign',     text: e => `removed ${e.reviewerName ?? 'a reviewer'}` },
-  reviewer_reassigned:  { kind: 'assign',     text: e => `reassigned to ${e.reviewerName ?? 'another reviewer'}` },
-  due_date_changed:     { kind: 'assign',     text: e => `moved the due date${e.change?.to ? ` to ${e.change.to}` : ''}` },
+  // reviewerName is the reviewer taken off; change.to is the one who takes over.
+  reviewer_reassigned:  { kind: 'assign',     text: e => `reassigned ${e.reviewerName ? `${e.reviewerName}’s work` : 'the work'} to ${e.change?.to ?? 'another reviewer'}` },
+  due_date_changed:     { kind: 'assign',     text: e => {
+    const name = e.reviewerName ? `${e.reviewerName}’s ` : ''
+    if (e.change?.to) return `moved ${name}due date to ${formatDay(e.change.to)}${e.change.from ? ` (was ${formatDay(e.change.from)})` : ''}`
+    return `removed ${name}due date${e.change?.from ? ` (was ${formatDay(e.change.from)})` : ''}`
+  } },
   check_in_sent:        { kind: 'contact',    text: e => `checked in with ${e.reviewerName ?? 'the reviewer'}` },
   reminder_sent:        { kind: 'contact',    text: e => `reminded ${e.reviewerName ?? 'the reviewer'}` },
   author_reminded:      { kind: 'contact',    text: () => 'reminded the author' },

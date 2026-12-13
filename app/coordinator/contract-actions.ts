@@ -9,7 +9,7 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, Id, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges,
+  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges,
 } from '@/lib/coordinator/types'
 
 function refreshed<T>(result: Result<T>): Result<T> {
@@ -48,6 +48,28 @@ export async function assignReviewer(input: AssignInput): Promise<Result<Book>> 
 /** Part 3 (ST-6): take a reviewer off before they start. */
 export async function removeReviewer(assignmentId: Id): Promise<Result<Book>> {
   return refreshed(await getCoordinatorApi().removeReviewer(assignmentId))
+}
+
+/** Part 4 (ST-10): a new due date, today or later, or null for none. Not on finished work. */
+export async function setDueDate(assignmentId: Id, dueAt: IsoDay | null): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().setDueDate(assignmentId, dueAt))
+}
+
+/** Part 4 (ST-10): hand unfinished work to someone else. Same rubric, pages and due date. */
+export async function reassignReviewer(
+  assignmentId: Id,
+  input: Pick<AssignInput, 'reviewer' | 'compensation'>,
+): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().reassign(assignmentId, input))
+}
+
+/**
+ * Part 4 (ST-12): close the cycle. With unfinished work the contract answers
+ * CONFLICT and `error.openWork`; the caller confirms and calls again with
+ * `cancelOpenWork: true`.
+ */
+export async function closeCycle(documentId: Id, options?: { cancelOpenWork: boolean }): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().closeCycle(documentId, options))
 }
 
 /** Parts 3, 4, 6 (ST-5, ST-10, ST-1): record that an email draft was shown. Once per draft. */

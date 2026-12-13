@@ -57,6 +57,17 @@ export function availabilityDraft(
   }
 }
 
+/**
+ * The name to greet a reviewer by. With a title (the ones `initials()` skips),
+ * the whole name, since "Hello Dr.," or "Hello Patel," both read wrong; without
+ * one, the first name. "Dr. Patel" → "Dr. Patel", "Ana Ruiz" → "Ana".
+ */
+export function greetingName(name: string) {
+  const trimmed = name.trim()
+  if (/^(Dr|Prof|Mr|Ms|Mrs)\.?\s+/i.test(trimmed)) return trimmed
+  return trimmed.split(/\s+/)[0] || trimmed
+}
+
 function signUpLine(origin: string, people: Contact[]) {
   return people.some(p => p.userId === null)
     ? [`If you do not have an account yet, sign up at ${origin}/login with this email address.`]
@@ -77,7 +88,7 @@ function assignmentLines(origin: string, book: Book, rubric: BookRubric, a: Assi
 
 /** ST-10: ask a reviewer how the work is going, without pressing. */
 export function checkInDraft({ origin }: DraftContext, book: Book, rubric: BookRubric, a: Assignment): EmailDraft {
-  const first = a.reviewer.name.split(' ')[0]
+  const first = greetingName(a.reviewer.name)
   const lines = [
     `Hello ${first},`,
     '',
@@ -97,7 +108,7 @@ export function checkInDraft({ origin }: DraftContext, book: Book, rubric: BookR
 
 /** ST-10: remind a reviewer of a due date that is near or passed. */
 export function reminderDraft({ origin }: DraftContext, book: Book, rubric: BookRubric, a: Assignment, today = new Date()): EmailDraft {
-  const first = a.reviewer.name.split(' ')[0]
+  const first = greetingName(a.reviewer.name)
   // The local calendar day, as the reviewer row counts it: UTC would call the
   // due date "passed" during its own evening in the Americas.
   const overdue = a.dueAt !== null && daysUntil(a.dueAt, today) < 0

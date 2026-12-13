@@ -335,8 +335,11 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname like 'coordinator\_%'
       and has_function_privilege('authenticated', p.oid, 'execute')),
-  array['coordinator_accept_submission', 'coordinator_book_history', 'coordinator_dashboard_snapshot',
-        'coordinator_district_overview', 'coordinator_home_reviewer_work', 'coordinator_reviewer_search'],
+  array['coordinator_accept_submission', 'coordinator_approve_review', 'coordinator_book_history',
+        'coordinator_dashboard_snapshot', 'coordinator_district_overview', 'coordinator_grant_access',
+        'coordinator_home_reviewer_work', 'coordinator_log_contact', 'coordinator_my_assignments',
+        'coordinator_record_training', 'coordinator_return_review', 'coordinator_reviewer_search',
+        'coordinator_revoke_access', 'coordinator_set_due_date'],
   'signed-in users can call the API functions and no helper');
 select is(
   (select count(*) from pg_proc p

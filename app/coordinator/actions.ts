@@ -345,19 +345,21 @@ export async function declineDocument(documentId: string, note: string) {
     .upsert({ document_id: documentId, reviewer_id: user.id, note }, { onConflict: 'document_id,reviewer_id' })
   if (declineError) throw declineError
 
-  // If coordinator-assigned: stamp the assignment with the decline note
-  const { data: assignment } = await supabase
+  // If coordinator-assigned (one row per rubric): stamp the open ones with the decline note
+  const { data: assignments } = await supabase
     .from('document_assignments')
     .select('id')
     .eq('document_id', documentId)
     .eq('reviewer_id', user.id)
-    .maybeSingle()
 
-  if (assignment) {
+  if (assignments && assignments.length > 0) {
     await supabase
       .from('document_assignments')
       .update({ decline_note: note, declined_at: new Date().toISOString() })
-      .eq('id', assignment.id)
+      .in('id', assignments.map(a => a.id))
+      .is('declined_at', null)
+      .is('removed_at', null)
+      .is('cancelled_at', null)
 
     // Delete the pre-created assigned review row so it doesn't linger
     await supabase
@@ -373,6 +375,8 @@ export async function declineDocument(documentId: string, note: string) {
       .select('id', { count: 'exact', head: true })
       .eq('document_id', documentId)
       .is('declined_at', null)
+      .is('removed_at', null)
+      .is('cancelled_at', null)
 
     if (count === 0) {
       await supabase

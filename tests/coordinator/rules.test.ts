@@ -287,6 +287,9 @@ describe('submit and check (ST-1, ST-2)', () => {
     expect((await ok(as('dana').registerSubmission('doc-invited', { authorEmail: 'fixed2@example.test', institutionId: 'college-a' }))).author.email).toBe('fixed2@example.test')
     expect(await code(as('casey').registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
     expect(await code(api.registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
+    // A submitter who has since left the college cannot take the book along.
+    Object.assign(db.docs.find((d) => d.id === 'doc-invited')!, { submittedById: 'casey', authorId: 'casey' })
+    expect(await code(as('casey').registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
   })
   it('refuses a bad email, a joined author, a moved book, a closed cycle and a reviewer of the book', async () => {
     const { api, as, db } = setup()
@@ -297,6 +300,12 @@ describe('submit and check (ST-1, ST-2)', () => {
     expect(await code(api.registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-a' }))).toBe('CONFLICT')
     const d = db.docs.find((x) => x.id === 'doc-invited')!; d.authorId = 'jordan'; d.authorEmail = 'q@y.zz'; d.closedAt = MOCK_NOW
     expect(await code(api.registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-a' }))).toBe('CONFLICT')
+  })
+  it('does not move a book once its submitter named themselves', async () => {
+    const { api, db } = setup()
+    const id = submitted(db, 'jordan')
+    await ok(api.registerSubmission(id, { authorEmail: 'jordan@example.test', institutionId: 'college-a' }))
+    expect(await code(api.registerSubmission(id, { authorEmail: 'z@y.zz', institutionId: 'college-a' }))).toBe('CONFLICT')
   })
   it('logs each changed field with the old and new value', async () => {
     const { api } = setup()

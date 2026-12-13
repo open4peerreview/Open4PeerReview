@@ -111,10 +111,16 @@ describe('sample data', () => {
   })
 })
 
-describe('switching on the mock', () => {
+// Stands in for the database: the real backend answers every call with NOT_AUTHENTICATED.
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => ({ rpc: async () => ({ data: null, error: { code: 'P0001', message: 'NOT_AUTHENTICATED', details: 'Please sign in.' } }) }),
+}))
+
+describe('choosing the backend', () => {
   afterEach(() => vi.unstubAllEnvs())
   const code = async () => { const r = await getCoordinatorApi().getDashboard(); return r.ok ? r.data.me.id : r.error.code }
-  it('is off unless asked for', async () => { vi.stubEnv('COORDINATOR_API', ''); expect(await code()).toBe('NOT_IMPLEMENTED') })
+  it('is off unless asked for, so the existing dashboard stays', async () => { vi.stubEnv('COORDINATOR_API', ''); expect(await code()).toBe('NOT_IMPLEMENTED') })
+  it('uses the real backend when asked for', async () => { vi.stubEnv('COORDINATOR_API', 'real'); expect(await code()).toBe('NOT_AUTHENTICATED') })
   it('runs when asked for', async () => { vi.stubEnv('COORDINATOR_API', 'mock'); vi.stubEnv('VERCEL_ENV', 'preview'); expect(await code()).toBe('jordan') })
   it('switches user', async () => { vi.stubEnv('COORDINATOR_API', 'mock'); vi.stubEnv('COORDINATOR_MOCK_USER', 'dana'); expect(await code()).toBe('dana') })
   it('never runs in production', async () => { vi.stubEnv('COORDINATOR_API', 'mock'); vi.stubEnv('VERCEL_ENV', 'production'); expect(await code()).toBe('NOT_IMPLEMENTED') })

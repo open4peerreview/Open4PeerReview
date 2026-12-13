@@ -72,7 +72,8 @@ interface AssignState {
 /** The Close cycle confirmation, after the contract answered CONFLICT with open work. */
 interface ClosingState {
   book: Book
-  openWork: NonNullable<ApiError['openWork']>
+  /** null until the contract has answered CONFLICT with what would be cancelled. */
+  openWork: NonNullable<ApiError['openWork']> | null
   submitting: boolean
   error: ApiError | null
 }
@@ -294,27 +295,23 @@ export function CoordinatorDashboardClient({
       return
     }
     if (action === 'close') {
-      setBusy(b => ({ ...b, [book.id]: 'close' }))
-      try {
-        const result = await closeCycle(book.id)
-        if (!result.ok && result.error.code === 'CONFLICT' && result.error.openWork) {
-          setClosing({ book, openWork: result.error.openWork, submitting: false, error: null })
-        } else {
-          settleClose(book, result)
-        }
-      } finally {
-        setBusy(b => ({ ...b, [book.id]: undefined }))
-      }
+      // Closing cannot be undone, so it is always confirmed first.
+      setClosing({ book, openWork: null, submitting: false, error: null })
     }
-  }, [settle, settleClose])
+  }, [settle])
 
+  // First confirm: closeCycle as is. If the contract reports open work, the dialog
+  // shows what would be cancelled, and the second confirm cancels it.
   const confirmClose = useCallback(async () => {
     if (!closing) return
+    const { book, openWork } = closing
     setClosing(c => c && { ...c, submitting: true, error: null })
-    const result = await closeCycle(closing.book.id, { cancelOpenWork: true })
+    const result = await closeCycle(book.id, openWork ? { cancelOpenWork: true } : undefined)
     if (result.ok) {
       setClosing(null)
-      settleClose(closing.book, result)
+      settleClose(book, result)
+    } else if (!openWork && result.error.code === 'CONFLICT' && result.error.openWork) {
+      setClosing(c => c && { ...c, openWork: result.error.openWork ?? null, submitting: false })
     } else {
       setClosing(c => c && { ...c, submitting: false, error: result.error })
     }

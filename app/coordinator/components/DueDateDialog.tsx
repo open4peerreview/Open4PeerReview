@@ -70,13 +70,14 @@ export function DueDateDialog({ open, onClose, assignment: a, bookTitle, onSave 
               label="New due date"
               type="date"
               value={none ? '' : (dueAt ?? '')}
-              onChange={e => setDueAt(e.target.value || null)}
+              // A new date answers the old error, so stop showing it until the next save.
+              onChange={e => { setDueAt(e.target.value || null); setError(null) }}
               error={fieldError}
               disabled={saving || none}
               autoFocus
             />
             <label className="flex items-center gap-2 text-body-sm text-text-primary">
-              <Checkbox checked={none} onChange={e => setNone(e.target.checked)} disabled={saving} aria-label="No due date" />
+              <Checkbox checked={none} onChange={e => { setNone(e.target.checked); setError(null) }} disabled={saving} aria-label="No due date" />
               No due date
             </label>
             {generalError && <Banner tone="error">{generalError.message}</Banner>}

@@ -60,7 +60,10 @@ export function CloseCycleDialog({ open, onClose, book, openWork, submitting = f
         </header>
 
         <div className="flex flex-col gap-4 px-6 py-5 text-body-md text-text-secondary">
-          {openWork && <p>This book has {parts.join(' and ')}.</p>}
+          {openWork && (
+            // The rubric list comes from the card and can be stale; never print an empty sentence.
+            <p>{parts.length > 0 ? `This book has ${parts.join(' and ')}.` : 'This book still has unfinished work.'}</p>
+          )}
           <ul className="list-disc space-y-1 pl-5 text-body-sm">
             {openWork && openWork.assignments > 0 && (
               <li>Closing cancels the open work. Those reviewers can no longer edit, and a submitted review that was not released stays unseen by the author.</li>

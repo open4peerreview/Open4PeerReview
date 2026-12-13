@@ -457,8 +457,10 @@ export async function createDocumentAssignments(
   if (rubricIds.length === 0) return
 
   // Pre-create review rows with status 'assigned' for each reviewer × rubric pair.
-  // Ignore duplicates — reviewers who already have a review row keep their existing status
-  const { error: reviewsError } = await supabase
+  // Ignore duplicates — reviewers who already have a review row keep their existing status.
+  // Row-level security refuses these rows for other people, so this fails for them without harm:
+  // accepting makes the rows. Throwing here would stop the release that follows.
+  await supabase
     .from('reviews')
     .upsert(
       reviewerIds.flatMap(reviewerId => rubricIds.map(rubricId => ({
@@ -469,7 +471,6 @@ export async function createDocumentAssignments(
       }))),
       { onConflict: 'document_id,rubric_id,reviewer_id', ignoreDuplicates: true }
     )
-  if (reviewsError) throw reviewsError
 }
 
 /** Get a fresh signed URL for a document (call before serving to reviewer) */

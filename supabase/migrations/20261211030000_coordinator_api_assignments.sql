@@ -312,12 +312,14 @@ begin
    where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released')
      and not exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
 
-  v_work := public.coordinator_assignments_json(array[p_document_id]);
+  -- Work saved without an assignment since that insert is left as if saved
+  -- after closing: not cancelled, and its rubric counts as held by nobody.
+  select coalesce(jsonb_agg(a), '[]') into v_work
+    from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
+   where a ->> 'state' = 'released' or exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
   select coalesce(jsonb_agg(a), '[]') into v_open
     from jsonb_array_elements(v_work) a
-   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released')
-     -- Work saved without an assignment since the insert above is left as if saved after closing.
-     and exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
+   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released');
   select count(*) into v_nobody
     from public.document_rubrics dr
    where dr.document_id = p_document_id

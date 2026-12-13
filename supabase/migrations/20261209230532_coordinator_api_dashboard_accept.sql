@@ -286,7 +286,7 @@ select coalesce(jsonb_agg(jsonb_build_object(
       left join public.users cu on cu.id = s.home_approval_confirmed_by
      -- The old accept makes a review for every rubric of the book: for someone
      -- assigned only some of them, an empty one is not work.
-     where not (s.unassigned and s.state = 'not_started' and exists (
+     where not (s.unassigned and s.state in ('not_started', 'declined') and not s.has_work and s.submitted is null and exists (
              select 1 from public.document_assignments b
               where b.document_id = s.document_id and b.reviewer_id = s.reviewer_id));
 $$;

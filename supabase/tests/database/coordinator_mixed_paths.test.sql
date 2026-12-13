@@ -4,7 +4,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(50);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing.
@@ -333,6 +333,23 @@ select is(pg_temp.err($$ select public.coordinator_assign_reviewer('ad000000-000
   'bd000000-0000-0000-0000-000000000015', null, null, null, null, false) $$), 'no error', 'unassigned: another rubric can be assigned');
 select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015'),
   'Accessibility=declined, Copy Editing=awaiting_acceptance, Copyright Review=in_progress', 'unassigned: the declined work stays declined');
+
+-- Six is assigned A of Decline; the old accept makes empty reviews for the rest; then they decline the book.
+reset role;
+insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, created_at) values
+  ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016', 'bd000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', '2026-12-02 08:00+00');
+insert into public.reviews (document_id, rubric_id, reviewer_id, status, created_at)
+select 'ad000000-0000-0000-0000-000000000008', r.id, 'bd000000-0000-0000-0000-000000000016', 'in_progress', '2026-12-02 09:00+00'
+  from public.rubrics r where r.id in ('a0000001-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002');
+insert into public.review_declines (document_id, reviewer_id, note, created_at) values
+  ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016', 'Busy', '2026-12-03 08:00+00');
+select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016'),
+  'Accessibility=declined', 'unassigned: an empty review is not declined work');
+set local role authenticated;
+select is(pg_temp.err($$ select public.coordinator_assign_reviewer('ad000000-0000-0000-0000-000000000008', 'a0000002-0000-0000-0000-000000000002', null, null,
+  'bd000000-0000-0000-0000-000000000016', null, null, null, null, false) $$), 'no error', 'unassigned: the rubric they only opened can be assigned');
+select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016'),
+  'Accessibility=declined, Copy Editing=awaiting_acceptance', 'unassigned: no decline is recorded for it');
 
 select * from finish();
 rollback;

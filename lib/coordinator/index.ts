@@ -1,7 +1,8 @@
 // Server side only. The one place pages and server actions get the coordinator API from.
 import type { CoordinatorApi } from './api'
 import { createMockApi } from './mock'
-import { createFixtures, type MockDb } from './mock/fixtures'
+import { createFixtures } from './mock/fixtures'
+import type { ModelData } from './model'
 
 const notImplemented = new Proxy({} as CoordinatorApi, {
   get: (_target, name) => name === 'then' ? undefined : async () => ({
@@ -10,7 +11,7 @@ const notImplemented = new Proxy({} as CoordinatorApi, {
 })
 
 // Kept on globalThis so dev reloads do not reset the sample data.
-const store = globalThis as typeof globalThis & { __coordinatorMock?: MockDb }
+const store = globalThis as typeof globalThis & { __coordinatorMock?: ModelData }
 
 /** Sample data runs only when asked for, and never on the production site. */
 export function getCoordinatorApi(): CoordinatorApi {

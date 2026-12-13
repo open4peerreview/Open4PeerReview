@@ -315,6 +315,8 @@ begin
   end if;
   begin
     perform public.coordinator_lock_email(new.email);
+    -- Lock the books first: whoever is being assigned one of them now is then seen below.
+    perform 1 from public.documents d where d.author_email = lower(new.email) order by d.id for update;
     update public.documents d
        set author_id = new.id
      where d.author_email = lower(new.email)

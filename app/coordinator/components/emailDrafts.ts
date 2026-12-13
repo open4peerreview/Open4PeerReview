@@ -1,5 +1,5 @@
 import type { Assignment, Book, BookRubric, Contact, IsoDay, Page } from '@/lib/coordinator/types'
-import { formatDay, pageLabel } from './coordinatorFormat'
+import { daysUntil, formatDay, pageLabel } from './coordinatorFormat'
 
 // Email drafts the coordinator sends from their own email app (ST-5, ST-10,
 // ST-1). Every draft carries the same lines: book, rubric, scope, due date and
@@ -98,7 +98,9 @@ export function checkInDraft({ origin }: DraftContext, book: Book, rubric: BookR
 /** ST-10: remind a reviewer of a due date that is near or passed. */
 export function reminderDraft({ origin }: DraftContext, book: Book, rubric: BookRubric, a: Assignment, today = new Date()): EmailDraft {
   const first = a.reviewer.name.split(' ')[0]
-  const overdue = a.dueAt !== null && a.dueAt < today.toISOString().slice(0, 10)
+  // The local calendar day, as the reviewer row counts it: UTC would call the
+  // due date "passed" during its own evening in the Americas.
+  const overdue = a.dueAt !== null && daysUntil(a.dueAt, today) < 0
   const ask = a.dueAt
     ? overdue
       ? `The due date for your review of “${book.title}” was ${formatDay(a.dueAt)}. Could you submit it as soon as you can, or tell me a date that works?`

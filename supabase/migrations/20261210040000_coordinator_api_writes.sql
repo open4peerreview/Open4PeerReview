@@ -50,6 +50,8 @@ $$;
 
 -- An assignment id as the dashboard shows it: the row's id, or for a row made
 -- before step 3 (no rubric), '<row id>:<rubric id>'. Returns the row, locked.
+-- Every function locks the book first, then its assignments and reviews, so
+-- two of them never wait for each other.
 create or replace function public.coordinator_assignment_row(p_id text)
   returns public.document_assignments
   language plpgsql
@@ -63,6 +65,9 @@ begin
      or p_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$' then
     raise exception 'NOT_FOUND' using detail = 'Assignment not found.';
   end if;
+  perform 1 from public.documents d
+   where d.id = (select a.document_id from public.document_assignments a where a.id = v_parts[1]::uuid)
+     for update;
   select * into v_row from public.document_assignments a where a.id = v_parts[1]::uuid for update;
   if not found or (v_row.rubric_id is null) <> (cardinality(v_parts) = 2) then
     raise exception 'NOT_FOUND' using detail = 'Assignment not found.';
@@ -120,7 +125,8 @@ revoke execute on function public.coordinator_assignment_row(text) from public, 
 revoke execute on function public.coordinator_assignment_view(uuid, text, uuid) from public, anon, authenticated;
 
 -- ── setDueDate ───────────────────────────────────────────────
--- Unfinished work only. A row made before step 3 has one date for all its rubrics.
+-- Unfinished work only. An old whole-book row is split first, so the other
+-- rubrics keep their date (coordinator_rubric_row, in 20261211010000).
 
 create or replace function public.coordinator_set_due_date(p_assignment_id text, p_due_at date)
   returns jsonb
@@ -133,6 +139,7 @@ declare
   v_row     public.document_assignments := public.coordinator_assignment_row(p_assignment_id);
   v_college uuid := public.coordinator_book_college(v_user, v_row.document_id);
   v_view    jsonb;
+  v_id      uuid;
 begin
   perform public.coordinator_require_active(v_row.document_id);
   v_view := public.coordinator_assignment_view(v_row.document_id, p_assignment_id, null);
@@ -142,21 +149,14 @@ begin
   if v_view ->> 'state' not in ('awaiting_acceptance', 'not_started', 'in_progress', 'returned', 'submitted') then
     raise exception 'CONFLICT' using detail = 'This work is finished.';
   end if;
-  -- An old row's one date also covers its other rubrics: not if one is finished.
-  if v_row.rubric_id is null and exists (
-    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[v_row.document_id])) a
-     where split_part(a ->> 'id', ':', 1) = v_row.id::text
-       and a ->> 'state' in ('released', 'declined', 'removed', 'cancelled')
-  ) then
-    raise exception 'CONFLICT' using detail = 'This due date also covers finished work.';
-  end if;
   if p_due_at < current_date then
     raise exception 'VALIDATION' using detail = 'Choose today or a later date.', hint = 'dueAt';
   end if;
 
-  update public.document_assignments set due_at = p_due_at where id = v_row.id;
+  v_id := public.coordinator_rubric_row(v_row, (v_view ->> 'rubricId')::uuid);
+  update public.document_assignments set due_at = p_due_at where id = v_id;
   insert into public.coordinator_events (document_id, assignment_id, rubric_id, actor_id, type, details)
-  values (v_row.document_id, v_row.id, (v_view ->> 'rubricId')::uuid, v_user, 'due_date_changed',
+  values (v_row.document_id, v_id, (v_view ->> 'rubricId')::uuid, v_user, 'due_date_changed',
           jsonb_build_object('field', 'dueAt', 'from', to_char(v_row.due_at, 'YYYY-MM-DD'), 'to', to_char(p_due_at, 'YYYY-MM-DD')));
 
   return public.coordinator_envelope(v_user, v_college, v_row.document_id);
@@ -176,6 +176,9 @@ as $$
 declare
   v_view jsonb;
 begin
+  perform 1 from public.documents d
+   where d.id = (select r.document_id from public.reviews r where r.id = p_review_id)
+     for update;
   select * into review from public.reviews r where r.id = p_review_id for update;
   if not found then
     raise exception 'NOT_FOUND' using detail = 'Review not found.';

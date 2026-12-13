@@ -428,15 +428,13 @@ export async function createDocumentAssignments(
   const taken = new Set((existing ?? []).map(a => a.reviewer_id))
   const newIds = reviewerIds.filter(id => !taken.has(id))
   if (newIds.length > 0) {
-    const { error } = await supabase
+    // One insert each, so one duplicate does not undo the others.
+    const results = await Promise.all(newIds.map(reviewerId => supabase
       .from('document_assignments')
-      .insert(newIds.map(reviewerId => ({
-        document_id: documentId,
-        reviewer_id: reviewerId,
-        assigned_by: assignedBy,
-      })))
+      .insert({ document_id: documentId, reviewer_id: reviewerId, assigned_by: assignedBy })))
     // 23505: assigned at the same moment by another request, which is fine.
-    if (error && error.code !== '23505') throw error
+    const failed = results.find(r => r.error && r.error.code !== '23505')
+    if (failed) throw failed.error
   }
 
   // Every rubric assigned to the document gets its own review row per reviewer —

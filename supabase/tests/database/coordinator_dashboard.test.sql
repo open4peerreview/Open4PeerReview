@@ -126,7 +126,7 @@ insert into public.review_scores (review_id, rubric_item_id, criterion_scores, s
   ('81000000-0000-0000-0000-000000000002', 'd28821fd-66b3-4489-adf0-c49670242c13', '{}', 'does_not_meet', 'SECRET old comment', '2026-12-02 10:00+00', '2026-12-02 10:00+00'),
   -- A1 saved again, earlier, on the C row. Only the latest save of a criterion counts.
   ('81000000-0000-0000-0000-000000000002', '13b858b9-f996-448b-a2e2-96664847a774', '{does_not_meet}', null, null, '2026-11-29 10:00+00', '2026-11-29 10:00+00'),
-  -- A rubric C score of Rae One's: she has no C assignment, so it is not counted anywhere.
+  -- A rubric C score of Rae One's: she has no C assignment, so it shows as C work of its own, not under A.
   ('81000000-0000-0000-0000-000000000002', '40fa4bd9-9289-4f30-a600-320d22c41cf1', '{exceeds}', null, null, '2026-12-08 10:00+00', '2026-12-08 10:00+00');
 
 insert into public.score_comments (review_id, rubric_item_id, score_level, body, created_at) values
@@ -278,17 +278,17 @@ create temp view asg as
 select is(
   (select string_agg(split_part(a->'reviewer'->>'email', '@', 1) || ' ' || pg_temp.letter(a->>'rubricId') || ' ' || (a->>'state'), ', '
      order by a->'reviewer'->>'email', pg_temp.letter(a->>'rubricId')) from asg),
-  'dash-r1 A in_progress, dash-r2 A submitted, dash-r2 C released, dash-r3 A awaiting_acceptance, dash-r3 C awaiting_acceptance, '
+  'dash-r1 A in_progress, dash-r1 C in_progress, dash-r2 A submitted, dash-r2 C released, dash-r3 A awaiting_acceptance, dash-r3 C awaiting_acceptance, '
   'dash-r4 A declined, dash-r4 C declined, dash-r5 C returned, dash-r6 C not_started, dash-r7 A removed',
   'every assignment state, old rows spread over their rubrics');
 
 select is((select string_agg(a->>'id', ',' order by a->>'id') from asg where a->'reviewer'->>'email' = 'dash-r2@example.test'),
   '91000000-0000-0000-0000-000000000002:a0000001-0000-0000-0000-000000000001,91000000-0000-0000-0000-000000000002:a0000002-0000-0000-0000-000000000002',
   'an old row shown under two rubrics gets one id per rubric');
-select is((select a->>'id' from asg where a->'reviewer'->>'email' = 'dash-r1@example.test'), '91000000-0000-0000-0000-000000000001',
+select is((select a->>'id' from asg where a->'reviewer'->>'email' = 'dash-r1@example.test' and pg_temp.letter(a->>'rubricId') = 'A'), '91000000-0000-0000-0000-000000000001',
   'a row with a rubric keeps its own id');
 
-select is((select a->'progress' from asg where a->'reviewer'->>'email' = 'dash-r1@example.test'),
+select is((select a->'progress' from asg where a->'reviewer'->>'email' = 'dash-r1@example.test' and pg_temp.letter(a->>'rubricId') = 'A'),
   '{"criteriaRated":2,"criteriaTotal":8,"commentCount":3,"annotationCount":2,"ratingSpread":{"doesNotMeet":1,"exemplifies":1,"exceeds":1},"lastActivityAt":"2026-12-04T10:00:00.000Z"}'::jsonb,
   'progress counts by the criterion''s rubric and skips empty rows');
 select is((select a->'progress' from asg where a->'reviewer'->>'email' = 'dash-r6@example.test'),

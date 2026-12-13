@@ -97,8 +97,9 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
       const u = me()
       const d = db.docs.find((x) => x.id === documentId) ?? fail('NOT_FOUND', 'Book not found.')
       if (!canManage(input.institutionId)) fail('FORBIDDEN', 'You do not have access to this college.')
-      // The submitter names the author. The managing college can correct it.
-      if (d.submittedById !== u.id && !(d.authorEmail && canManage(d.managingId))) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
+      // The submitter names the author once. After that the managing college does.
+      if (!d.authorEmail && d.submittedById !== u.id) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
+      if (d.authorEmail && !canManage(d.managingId)) fail('FORBIDDEN', 'Only the college that manages this book can change its author.')
       if (d.closedAt) fail('CONFLICT', 'This cycle is closed.')
       if (d.authorId !== d.submittedById) fail('CONFLICT', 'The author has already joined.')
       if (d.acceptedAt && input.institutionId !== d.managingId) fail('CONFLICT', 'An accepted book cannot move to another college.')

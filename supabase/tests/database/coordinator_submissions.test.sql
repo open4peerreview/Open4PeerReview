@@ -6,7 +6,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(48);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -199,7 +199,18 @@ select is(pg_temp.events('a9000000-0000-0000-0000-000000000004', 'submission_edi
 select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000004', '{"sourceUrl": "http://oer.example.test/sb/9"}') $$),
   'VALIDATION: Enter a public https link. (sourceUrl)', 'update: a link must be https');
 select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000004', '{"sourceUrl": "https://oer.example.test/sb/9"}') $$),
+  'CONFLICT: The new page has not been read yet. (page)', 'update: a new link needs its page');
+select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000004', '{"sourceUrl": "https://oer.example.test/sb/9"}',
+  '{"platform": "Other", "fingerprint": "../x"}') $$),
+  'VALIDATION: This page could not be read. (sourceUrl)', 'update: only a real snapshot');
+select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000004', '{"sourceUrl": "https://oer.example.test/sb/9"}',
+  jsonb_build_object('platform', 'OpenStax', 'fingerprint', repeat('ab', 32))) $$),
   'no error', 'update: the link can change before acceptance');
+select is((select (d.file_url, d.platform, d.content_fingerprint = repeat('ab', 32), d.storage_path = repeat('ab', 32) || '.html')::text
+             from pg_temp.doc('a9000000-0000-0000-0000-000000000004') d),
+  '(https://oer.example.test/sb/9,OpenStax,t,t)', 'update: reviewers then see the new page');
+select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000004', '{"sourceUrl": "https://oer.example.test/sb/9", "title": "Sb Html 3"}') $$),
+  'no error', 'update: the same link needs no page');
 select is((pg_temp.doc('a9000000-0000-0000-0000-000000000004')).pages, null::jsonb, 'update: a new link drops the old extra pages');
 select is(pg_temp.err($$ select public.coordinator_update_submission('a9000000-0000-0000-0000-000000000001', '{"sourceUrl": "https://oer.example.test/sb/9"}') $$),
   'VALIDATION: A PDF has no link. (sourceUrl)', 'update: a PDF has no link');

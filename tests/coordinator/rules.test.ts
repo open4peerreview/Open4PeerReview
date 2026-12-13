@@ -287,6 +287,9 @@ describe('submit and check (ST-1, ST-2)', () => {
     expect((await ok(as('dana').registerSubmission('doc-invited', { authorEmail: 'fixed2@example.test', institutionId: 'college-a' }))).author.email).toBe('fixed2@example.test')
     expect(await code(as('casey').registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
     expect(await code(api.registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
+    // A submitter who has since left the college cannot take the book along.
+    Object.assign(db.docs.find((d) => d.id === 'doc-invited')!, { submittedById: 'casey', authorId: 'casey' })
+    expect(await code(as('casey').registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-b' }))).toBe('FORBIDDEN')
   })
   it('refuses a bad email, a joined author, a moved book, a closed cycle and a reviewer of the book', async () => {
     const { api, as, db } = setup()

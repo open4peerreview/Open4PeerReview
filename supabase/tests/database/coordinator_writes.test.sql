@@ -9,7 +9,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(46);
 
 -- Books here are sent to their author's college, as the submission form does.
 alter table public.documents alter column submission_scope set default '{organization}';
@@ -156,14 +156,6 @@ select is(public.coordinator_set_due_date('94000000-0000-0000-0000-000000000001'
   'due date: can be cleared');
 reset role;
 select is((select due_at from public.document_assignments where id = '94000000-0000-0000-0000-000000000001'), null, 'due date: cleared');
-set local role authenticated;
--- An old assignment for the whole book has one date for all its rubrics.
--- Here its other rubric is already released, so the date cannot change.
-select is(pg_temp.err($$ select public.coordinator_set_due_date('94000000-0000-0000-0000-000000000002:a0000001-0000-0000-0000-000000000001', '2099-02-02') $$),
-  'CONFLICT: This due date also covers finished work.', 'due date: not on an old assignment that also covers finished work');
-reset role;
-select is((select count(*)::int from public.coordinator_events where type = 'due_date_changed' and assignment_id = '94000000-0000-0000-0000-000000000002'),
-  0, 'due date: nothing recorded when refused');
 set local role authenticated;
 
 -- ── approveReview and returnReview ───────────────────────────

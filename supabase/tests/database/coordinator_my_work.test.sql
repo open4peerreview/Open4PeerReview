@@ -40,7 +40,7 @@ insert into public.documents (id, author_id, title, authors, subject_matter, fil
   ('a6000000-0000-0000-0000-000000000003', 'b6000000-0000-0000-0000-000000000010', 'Removed Book', 'Al Author', 'biology', 'pdf',
    null, null, false, '{organization}', '2026-12-01 09:00+00', null, '2026-11-30 09:02+00'),
   ('a6000000-0000-0000-0000-000000000004', 'b6000000-0000-0000-0000-000000000010', 'Old Book', 'Al Author', 'biology', 'pdf',
-   null, null, false, '{organization}', '2026-12-01 09:00+00', '2026-12-08 09:00+00', '2026-11-30 09:03+00'),
+   null, null, false, '{organization}', '2026-12-01 09:00+00', null, '2026-11-30 09:03+00'),
   ('a6000000-0000-0000-0000-000000000005', 'b6000000-0000-0000-0000-000000000010', 'Pool Book', 'Al Author', 'biology', 'pdf',
    null, null, false, '{public}', null, null, '2026-11-30 09:04+00');
 
@@ -69,6 +69,7 @@ insert into public.document_assignments (id, document_id, reviewer_id, assigned_
   -- Rae: an old assignment for the whole closed Old Book, not yet accepted.
   ('96000000-0000-0000-0000-000000000005', 'a6000000-0000-0000-0000-000000000004', 'b6000000-0000-0000-0000-000000000011', 'b6000000-0000-0000-0000-000000000001',
    null, null, null, null, null, null, null, '2026-12-02 08:04+00');
+update public.documents set cycle_closed_at = '2026-12-08 09:00+00' where id = 'a6000000-0000-0000-0000-000000000004';
 
 insert into public.reviews (id, document_id, rubric_id, reviewer_id, status, notes) values
   ('86000000-0000-0000-0000-000000000001', 'a6000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', 'b6000000-0000-0000-0000-000000000011', 'in_progress', 'SECRET notes'),

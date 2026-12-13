@@ -1,7 +1,7 @@
 -- Coordinator dashboard: submissions made for an author, and edits.
 --
 --   coordinator_register_submission(book, email, college)  registerSubmission
---   coordinator_update_submission(book, changes)           updateSubmission
+--   coordinator_update_submission(book, changes, page)     updateSubmission
 --
 -- And a trigger: once someone confirms their sign-in email, a book submitted
 -- for that email, and any assignment waiting for it, move to their account.
@@ -14,6 +14,33 @@
 -- VALIDATION, hint = the field.
 -- Test: supabase/tests/database/coordinator_submissions.test.sql
 -- Adds functions and one trigger. Safe to run more than once.
+
+-- Naming a person by email and that person confirming the email can happen at
+-- the same moment. Both take this lock, before any other, so the later one
+-- always sees the earlier one. Not callable by clients.
+create or replace function public.coordinator_lock_email(p_email text)
+  returns void
+  language sql
+  set search_path = ''
+as $$
+  select pg_advisory_xact_lock(hashtextextended('coordinator_email:' || lower(btrim(p_email)), 0));
+$$;
+
+-- Whether someone holds current work on a book.
+create or replace function public.coordinator_is_reviewing(p_document_id uuid, p_user_id uuid)
+  returns boolean
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select exists (
+    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
+     where a -> 'reviewer' ->> 'userId' = p_user_id::text
+       and a ->> 'state' not in ('declined', 'removed', 'cancelled'));
+$$;
+
+revoke execute on function public.coordinator_lock_email(text) from public, anon, authenticated;
+revoke execute on function public.coordinator_is_reviewing(uuid, uuid) from public, anon, authenticated;
 
 -- ── registerSubmission ───────────────────────────────────────
 -- Called right after the submission form saves the book. The submitter names
@@ -33,6 +60,7 @@ declare
   v_email  text := lower(btrim(p_author_email));
   v_author uuid;
 begin
+  perform public.coordinator_lock_email(v_email);
   select * into v_doc from public.documents d where d.id = p_document_id and not d.is_draft for update;
   if not found then
     raise exception 'NOT_FOUND' using detail = 'Book not found.';
@@ -40,11 +68,13 @@ begin
   if p_institution_id is null or not public.coordinator_can_manage(v_user, p_institution_id) then
     raise exception 'FORBIDDEN' using detail = 'You do not have access to this college.';
   end if;
-  -- The submitter: the one who saved it (named once), or who named its author.
-  if not (coalesce(v_doc.submitted_by, v_doc.author_id) = v_user
-          or (v_doc.author_email is not null and v_doc.managing_institution_id is not null
-              and public.coordinator_can_manage(v_user, v_doc.managing_institution_id))) then
-    raise exception 'FORBIDDEN' using detail = 'Only the person who submitted this book can do this.';
+  -- The submitter names the author once. After that the managing college does.
+  if v_doc.author_email is null then
+    if coalesce(v_doc.submitted_by, v_doc.author_id) <> v_user then
+      raise exception 'FORBIDDEN' using detail = 'Only the person who submitted this book can do this.';
+    end if;
+  elsif v_doc.managing_institution_id is null or not public.coordinator_can_manage(v_user, v_doc.managing_institution_id) then
+    raise exception 'FORBIDDEN' using detail = 'Only the college that manages this book can change its author.';
   end if;
   if v_doc.cycle_closed_at is not null then
     raise exception 'CONFLICT' using detail = 'This cycle is closed.';
@@ -62,6 +92,8 @@ begin
     select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
      where lower(a -> 'reviewer' ->> 'email') = v_email
        and a ->> 'state' not in ('declined', 'removed', 'cancelled')
+  ) or exists (
+    select 1 from auth.users u where lower(u.email) = v_email and public.coordinator_is_reviewing(p_document_id, u.id)
   ) then
     raise exception 'CONFLICT' using detail = 'This person is reviewing the book.';
   end if;
@@ -92,8 +124,11 @@ $$;
 -- ── updateSubmission ─────────────────────────────────────────
 -- Changes the fields given in p_changes, named as in SubmissionChanges.
 -- Each changed field is recorded with its old and new value; rubrics by title.
+-- A new link needs the page it leads to, as the server read it (p_page:
+-- platform, and the snapshot's fingerprint unless it is OLI Torus). Without
+-- it: CONFLICT with hint 'page', after every other check on the link.
 
-create or replace function public.coordinator_update_submission(p_document_id uuid, p_changes jsonb)
+create or replace function public.coordinator_update_submission(p_document_id uuid, p_changes jsonb, p_page jsonb default null)
   returns jsonb
   language plpgsql
   security definer
@@ -164,8 +199,19 @@ begin
       if v_text is null or v_text !~ '^https://\S+$' then
         raise exception 'VALIDATION' using detail = 'Enter a public https link.', hint = 'sourceUrl';
       end if;
-      -- The extra pages belonged to the old link.
+      if p_page is null then
+        raise exception 'CONFLICT' using detail = 'The new page has not been read yet.', hint = 'page';
+      end if;
+      if nullif(p_page ->> 'platform', '') is null
+         or ((p_page ->> 'platform' = 'OLI Torus') = (coalesce(p_page ->> 'fingerprint', '') ~ '^[0-9a-f]{64}$')) then
+        raise exception 'VALIDATION' using detail = 'This page could not be read.', hint = 'sourceUrl';
+      end if;
+      -- What reviewers see comes from the new page. The extra pages belonged to the old link.
       v_next.source_url := v_text;
+      v_next.file_url := v_text;
+      v_next.platform := p_page ->> 'platform';
+      v_next.content_fingerprint := p_page ->> 'fingerprint';
+      v_next.storage_path := (p_page ->> 'fingerprint') || '.html';
       v_next.pages := null;
     end if;
   end if;
@@ -178,8 +224,8 @@ begin
        or exists (select 1 from jsonb_array_elements(p_changes -> 'rubricIds') x where jsonb_typeof(x) <> 'string') then
       raise exception 'VALIDATION' using detail = 'Choose at least one rubric.', hint = 'rubricIds';
     end if;
-    -- In the order given, each once.
-    select coalesce(array_agg(x.id order by x.n), '{}') into v_new_ids
+    -- Each once: the book's rubrics as they are stored, then the new ones in the order given.
+    select coalesce(array_agg(x.id order by array_position(v_old_ids, x.id), x.n), '{}') into v_new_ids
       from (select distinct on (lower(e.value)) lower(e.value) as id_text, e.n,
                    case when e.value ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then e.value::uuid end as id
               from jsonb_array_elements_text(p_changes -> 'rubricIds') with ordinality e(value, n)
@@ -233,7 +279,8 @@ begin
      set title = v_next.title, authors = v_next.authors, subject_matter = v_next.subject_matter,
          creative_commons_license = v_next.creative_commons_license,
          third_party_content_disclosure = v_next.third_party_content_disclosure,
-         source_url = v_next.source_url, pages = v_next.pages
+         source_url = v_next.source_url, file_url = v_next.file_url, platform = v_next.platform,
+         content_fingerprint = v_next.content_fingerprint, storage_path = v_next.storage_path, pages = v_next.pages
    where id = p_document_id;
   delete from public.document_rubrics dr
    where dr.document_id = p_document_id and dr.rubric_id <> all (v_new_ids);
@@ -249,8 +296,10 @@ $$;
 -- ── Joining after sign-up ────────────────────────────────────
 -- When a sign-in email is confirmed (at sign-up or later), a book submitted
 -- for it moves to that account, and so does every assignment waiting for it,
--- unless the person already holds that rubric of that book. Never stops a
--- sign-up: a failure here is logged and skipped.
+-- unless the person already holds that rubric of that book. No one becomes both
+-- author and reviewer of a book: the second stays as it is, for the college to
+-- correct. Never stops a sign-up: a failure here is logged and skipped, and
+-- naming the author again, or assigning again, links it.
 
 create or replace function public.coordinator_link_confirmed_email()
   returns trigger
@@ -265,13 +314,16 @@ begin
     return null;
   end if;
   begin
+    perform public.coordinator_lock_email(new.email);
     update public.documents d
        set author_id = new.id
      where d.author_email = lower(new.email)
-       and d.submitted_by is not null and d.author_id = d.submitted_by;
+       and d.submitted_by is not null and d.author_id = d.submitted_by
+       and not public.coordinator_is_reviewing(d.id, new.id);
     update public.document_assignments a
        set reviewer_id = new.id
      where a.reviewer_id is null and lower(a.invitee_email) = lower(new.email)
+       and not exists (select 1 from public.documents d where d.id = a.document_id and d.author_id = new.id)
        and not exists (select 1 from public.document_assignments b
                         where b.document_id = a.document_id and b.rubric_id = a.rubric_id and b.reviewer_id = new.id
                           and b.declined_at is null and b.removed_at is null and b.cancelled_at is null);
@@ -294,7 +346,7 @@ create trigger on_auth_user_link_coordinator_work
 -- ── Who may call ─────────────────────────────────────────────
 
 revoke execute on function public.coordinator_register_submission(uuid, text, uuid) from public, anon, authenticated;
-revoke execute on function public.coordinator_update_submission(uuid, jsonb) from public, anon, authenticated;
+revoke execute on function public.coordinator_update_submission(uuid, jsonb, jsonb) from public, anon, authenticated;
 
 grant execute on function public.coordinator_register_submission(uuid, text, uuid) to authenticated;
-grant execute on function public.coordinator_update_submission(uuid, jsonb) to authenticated;
+grant execute on function public.coordinator_update_submission(uuid, jsonb, jsonb) to authenticated;

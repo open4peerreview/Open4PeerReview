@@ -131,9 +131,11 @@ select is(pg_temp.err($$ insert into public.document_assignments (document_id, i
 
 insert into public.document_assignments (document_id, reviewer_id, assigned_by) values
   ('a8000000-0000-0000-0000-000000000002', 'b8000000-0000-0000-0000-000000000013', 'b8000000-0000-0000-0000-000000000001');
-select is(pg_temp.err($$ insert into public.document_assignments (document_id, reviewer_id, assigned_by) values
-  ('a8000000-0000-0000-0000-000000000002', 'b8000000-0000-0000-0000-000000000013', 'b8000000-0000-0000-0000-000000000001') $$),
-  '23505', 'key: one whole-book row per reviewer, as before');
+insert into public.document_assignments (document_id, reviewer_id, assigned_by) values
+  ('a8000000-0000-0000-0000-000000000002', 'b8000000-0000-0000-0000-000000000013', 'b8000000-0000-0000-0000-000000000001');
+select is((select count(*) from public.document_assignments
+            where document_id = 'a8000000-0000-0000-0000-000000000002' and reviewer_id = 'b8000000-0000-0000-0000-000000000013')::int, 1,
+  'key: one whole-book row per reviewer, as before');
 
 -- ── The old code under the new key ───────────────────────────
 

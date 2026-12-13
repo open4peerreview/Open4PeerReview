@@ -7,6 +7,7 @@ import type { CoordinatorApi } from '../api'
 import type { ModelData } from '../model'
 import type { AssignInput, ErrorCode, Id, Notice, Result } from '../types'
 import { createViews, fail, Fail } from '../views'
+import type { Page } from './page'
 
 interface RpcError { code?: string; message: string; details?: string | null; hint?: string | null }
 /** The one Supabase call this file needs: a database function, as the signed-in user. */
@@ -14,6 +15,8 @@ export type Rpc = (fn: string, args: Record<string, unknown>) => Promise<{ data:
 
 export interface RealOptions {
   rpc: Rpc
+  /** Reads the page a new link leads to; null when it cannot be read. */
+  readPage: (url: string) => Promise<Page | null>
   now?: () => string
 }
 
@@ -55,7 +58,7 @@ const person = ({ reviewer, compensation }: Pick<AssignInput, 'reviewer' | 'comp
   }
 }
 
-export function createRealApi({ rpc, now = () => new Date().toISOString() }: RealOptions): CoordinatorApi {
+export function createRealApi({ rpc, readPage, now = () => new Date().toISOString() }: RealOptions): CoordinatorApi {
   const run = async <T>(work: () => Promise<T>, notices: Notice[] = []): Promise<Result<T>> => {
     try {
       return { ok: true, data: await work(), notices }
@@ -136,7 +139,15 @@ export function createRealApi({ rpc, now = () => new Date().toISOString() }: Rea
     // Fields left out (undefined) are not sent, so they do not change.
     updateSubmission: (documentId, changes) => run(async () => {
       if (!UUID.test(documentId)) fail('NOT_FOUND', 'Book not found.')
-      return writeBook('coordinator_update_submission', { p_document_id: documentId, p_changes: changes })
+      const args = { p_document_id: documentId, p_changes: changes }
+      try {
+        return await writeBook('coordinator_update_submission', args)
+      } catch (e) {
+        // The database checks everything first, then asks for the page of a new link.
+        if (!(e instanceof Fail) || e.error.field !== 'page') throw e
+      }
+      const page = await readPage(changes.sourceUrl!) ?? fail('VALIDATION', 'This page could not be read.', { field: 'sourceUrl' })
+      return writeBook('coordinator_update_submission', { ...args, p_page: page })
     }),
 
     assignReviewer: (input) => run(async () => {

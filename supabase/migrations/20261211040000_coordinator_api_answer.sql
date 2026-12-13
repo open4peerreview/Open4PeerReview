@@ -4,8 +4,8 @@
 --   coordinator_decline_document(book, note) declineDocument
 --
 -- Both act on every rubric of the book that waits for the caller's answer.
--- Other reviewers are not affected. An old whole-book assignment is answered
--- for all its rubrics at once.
+-- Other reviewers are not affected. An old whole-book assignment is split
+-- first, so a rubric the caller already began is not answered with the rest.
 --
 -- Accepting also makes each review row and records the old acceptance, so the
 -- old reviewer page shows the book as accepted. Declining stamps only the
@@ -18,7 +18,8 @@
 -- Adds functions only. Safe to run more than once.
 
 -- The caller's assignments on a book that wait for an answer, as the
--- dashboard shows them; CONFLICT if there are none. Not callable by clients.
+-- dashboard shows them; CONFLICT if there are none or the cycle is closed. The
+-- caller has locked the book. Not callable by clients.
 create or replace function public.coordinator_my_waiting(p_user_id uuid, p_document_id uuid)
   returns jsonb
   language plpgsql
@@ -27,11 +28,17 @@ as $$
 declare
   v_list jsonb;
 begin
+  if exists (select 1 from public.documents d where d.id = p_document_id and d.cycle_closed_at is not null) then
+    raise exception 'CONFLICT' using detail = 'This cycle is closed.';
+  end if;
+  perform public.coordinator_split_assignment(a.id)
+     from public.document_assignments a
+    where a.document_id = p_document_id and a.reviewer_id = p_user_id and a.rubric_id is null;
   select coalesce(jsonb_agg(a), '[]') into v_list
     from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
    where a -> 'reviewer' ->> 'userId' = p_user_id::text
      and a ->> 'state' = 'awaiting_acceptance'
-     and exists (select 1 from public.document_assignments x where x.id = split_part(a ->> 'id', ':', 1)::uuid);
+     and exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
   if jsonb_array_length(v_list) = 0 then
     raise exception 'CONFLICT' using detail = 'There is nothing to answer here.';
   end if;
@@ -60,16 +67,17 @@ begin
 
   update public.document_assignments
      set accepted_at = now()
-   where id in (select split_part(a ->> 'id', ':', 1)::uuid from jsonb_array_elements(v_list) a);
+   where id in (select (a ->> 'id')::uuid from jsonb_array_elements(v_list) a);
   insert into public.reviews (document_id, rubric_id, reviewer_id, status)
   select p_document_id, (a ->> 'rubricId')::uuid, v_user, 'in_progress'
     from jsonb_array_elements(v_list) a
-  on conflict (document_id, rubric_id, reviewer_id) do nothing;
+  -- The old assign makes the review ahead of time, as 'assigned'.
+  on conflict (document_id, rubric_id, reviewer_id) do update set status = 'in_progress' where reviews.status = 'assigned';
   insert into public.document_acceptances (document_id, reviewer_id)
   values (p_document_id, v_user)
   on conflict (document_id, reviewer_id) do nothing;
   insert into public.coordinator_events (document_id, assignment_id, rubric_id, actor_id, type)
-  select p_document_id, split_part(a ->> 'id', ':', 1)::uuid, (a ->> 'rubricId')::uuid, v_user, 'assignment_accepted'
+  select p_document_id, (a ->> 'id')::uuid, (a ->> 'rubricId')::uuid, v_user, 'assignment_accepted'
     from jsonb_array_elements(v_list) a;
 
   return public.coordinator_my_assignments()
@@ -98,9 +106,9 @@ begin
 
   update public.document_assignments
      set declined_at = now(), decline_note = v_note
-   where id in (select split_part(a ->> 'id', ':', 1)::uuid from jsonb_array_elements(v_list) a);
+   where id in (select (a ->> 'id')::uuid from jsonb_array_elements(v_list) a);
   insert into public.coordinator_events (document_id, assignment_id, rubric_id, actor_id, type)
-  select p_document_id, split_part(a ->> 'id', ':', 1)::uuid, (a ->> 'rubricId')::uuid, v_user, 'assignment_declined'
+  select p_document_id, (a ->> 'id')::uuid, (a ->> 'rubricId')::uuid, v_user, 'assignment_declined'
     from jsonb_array_elements(v_list) a;
 end;
 $$;

@@ -5,6 +5,7 @@ import { createMockApi } from './mock'
 import { createFixtures } from './mock/fixtures'
 import type { ModelData } from './model'
 import { createRealApi } from './real'
+import { readPage } from './real/page'
 
 // Every function answers NOT_IMPLEMENTED, so /coordinator shows the dashboard that exists today.
 const notImplemented = new Proxy({} as CoordinatorApi, {
@@ -27,6 +28,7 @@ export function getCoordinatorApi(): CoordinatorApi {
     return createRealApi({
       // The coordinator functions are not in the generated types (types/database.types.ts) yet.
       rpc: async (fn, args) => (await createClient()).rpc(fn as never, args as never),
+      readPage: async (url) => readPage(await createClient(), url),
     })
   }
   if (process.env.COORDINATOR_API === 'mock' && process.env.VERCEL_ENV !== 'production') {

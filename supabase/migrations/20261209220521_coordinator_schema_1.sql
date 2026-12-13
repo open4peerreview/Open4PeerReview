@@ -167,7 +167,8 @@ create index if not exists documents_managing_institution_id
   on public.documents (managing_institution_id);
 
 -- Only the team and the coordinator API (service role, database functions)
--- set who manages, submitted or closed a book. A client's insert gets them
+-- set who manages, submitted or closed a book, and whose email it waits for (a
+-- new account with that email gets the book). A client's insert gets them
 -- empty, and its update cannot change them.
 create or replace function public.guard_documents_managed_columns()
   returns trigger
@@ -181,11 +182,13 @@ begin
   if tg_op = 'INSERT' then
     new.managing_institution_id := null;
     new.submitted_by := null;
+    new.author_email := null;
     new.cycle_closed_at := null;
   elsif new.managing_institution_id is distinct from old.managing_institution_id
      or new.submitted_by is distinct from old.submitted_by
+     or new.author_email is distinct from old.author_email
      or new.cycle_closed_at is distinct from old.cycle_closed_at then
-    raise exception 'Only the coordinator can change who manages, submitted or closed a book.'
+    raise exception 'Only the coordinator can change who manages, submitted, wrote or closed a book.'
       using errcode = '42501';
   end if;
   return new;
@@ -340,7 +343,8 @@ create or replace trigger trg_set_assignment_credit_institution
   for each row
   execute function public.set_assignment_credit_institution();
 
--- The current accept button writes document_acceptances (one row per book).
+-- The current accept button writes document_acceptances (one row per book,
+-- updated when the same person accepts later work on it).
 -- Reviewers cannot update document_assignments, so this runs as the owner.
 -- The time is now, not the row's created_at, which the client can set; and
 -- only work that is still open is accepted.
@@ -364,7 +368,7 @@ $$;
 revoke execute on function public.sync_assignment_accepted_at() from public, anon, authenticated;
 
 create or replace trigger trg_sync_assignment_accepted_at
-  after insert on public.document_acceptances
+  after insert or update on public.document_acceptances
   for each row
   execute function public.sync_assignment_accepted_at();
 

@@ -91,24 +91,26 @@ docs as (
   select d.id from public.documents d where d.id = any (p_doc_ids)
 ),
 -- Every assignment, plus work begun without one: the old review console
--- opens any book it is linked to. Such work is shown, read only, under the id
--- of the reviewer's first review row.
+-- opens any book it is linked to. Such work is shown under an id made from the
+-- book and the reviewer.
 src as (
   select a.id, a.document_id, a.reviewer_id, a.rubric_id, a.page_scope, a.due_at, a.accepted_at,
          a.removed_at, a.cancelled_at, a.declined_at, a.decline_note, a.credit_institution_id, a.paid_by,
-         a.home_approval_confirmed_at, a.home_approval_confirmed_by, a.invitee_name, a.invitee_email, a.created_at
+         a.home_approval_confirmed_at, a.home_approval_confirmed_by, a.invitee_name, a.invitee_email, a.created_at,
+         false as unassigned
     from public.document_assignments a
     join docs d on d.id = a.document_id
   union all
   select md5(rv.document_id::text || ':' || rv.reviewer_id::text)::uuid, rv.document_id, rv.reviewer_id, null::uuid,
          null::text[], null::date, min(rv.created_at), null::timestamptz, null::timestamptz, null::timestamptz,
          null::text, u.institution_id, null::text, null::timestamptz, null::uuid, null::text, null::text,
-         min(rv.created_at)
+         min(rv.created_at), true
     from public.reviews rv
     join docs d on d.id = rv.document_id
     join public.users u on u.id = rv.reviewer_id
    where not exists (select 1 from public.document_assignments a
-                      where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id)
+                      where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
+                        and (a.rubric_id is null or a.rubric_id = rv.rubric_id))
    group by rv.document_id, rv.reviewer_id, u.institution_id
 ),
 -- One row per assignment and rubric. A row made before step 3 has no rubric:
@@ -125,6 +127,9 @@ asg as (
         from public.reviews rv
        where a.rubric_id is null
          and rv.document_id = a.document_id and rv.reviewer_id = a.reviewer_id
+         and not (a.unassigned and exists (
+               select 1 from public.document_assignments b
+                where b.document_id = rv.document_id and b.reviewer_id = rv.reviewer_id and b.rubric_id = rv.rubric_id))
       union
       select dr.rubric_id
         from public.document_rubrics dr
@@ -282,7 +287,12 @@ select coalesce(jsonb_agg(jsonb_build_object(
            order by s.created_at, s.id, s.rubric), '[]')
       from staged s
       left join public.users u on u.id = s.reviewer_id
-      left join public.users cu on cu.id = s.home_approval_confirmed_by;
+      left join public.users cu on cu.id = s.home_approval_confirmed_by
+     -- The old accept makes a review for every rubric of the book: for someone
+     -- assigned only some of them, an empty one is not work.
+     where not (s.unassigned and s.state = 'not_started' and exists (
+             select 1 from public.document_assignments b
+              where b.document_id = s.document_id and b.reviewer_id = s.reviewer_id));
 $$;
 
 -- People in the shape of ModelUser. Specializations keep only preset rubric

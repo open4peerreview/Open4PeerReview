@@ -6,8 +6,9 @@
 --   coordinator_close_cycle(book, cancel)                              closeCycle
 --
 -- A person is a user id, or a name and email (and college, if known) for
--- someone without an account. Each function locks the book first, so changes
--- to one book's assignments happen one at a time and always in the same order.
+-- someone without an account. Each function locks the book first (assignReviewer
+-- and reassign the email before it), so changes to one book's assignments happen
+-- one at a time and always in the same order.
 -- Acting on one rubric of an old whole-book assignment splits it first.
 --
 -- Errors: message = the contract code; detail = text safe to show; for
@@ -17,48 +18,6 @@
 -- Adds functions only. Safe to run more than once.
 
 -- ── Helpers (not callable by clients) ────────────────────────
-
--- Locks the book an assignment id names, if any, before the assignment itself.
-create or replace function public.coordinator_lock_book_of(p_assignment_id text)
-  returns void
-  language plpgsql
-  set search_path = ''
-as $$
-begin
-  if p_assignment_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:|$)' then
-    perform 1 from public.documents d
-     where d.id = (select a.document_id from public.document_assignments a where a.id = split_part(p_assignment_id, ':', 1)::uuid)
-       for update;
-  end if;
-end;
-$$;
-
--- The row holding one rubric of an assignment: the row itself, or for an old
--- whole-book row, the row its split made for that rubric.
-create or replace function public.coordinator_rubric_row(p_row public.document_assignments, p_rubric_id uuid)
-  returns uuid
-  language plpgsql
-  set search_path = ''
-as $$
-declare
-  v_id uuid;
-begin
-  if p_row.rubric_id is not null then
-    return p_row.id;
-  end if;
-  perform public.coordinator_split_assignment(p_row.id);
-  select a.id into v_id
-    from public.document_assignments a
-   where a.document_id = p_row.document_id and a.reviewer_id = p_row.reviewer_id
-     and a.rubric_id = p_rubric_id and a.created_at = p_row.created_at
-   order by a.id
-   limit 1;
-  if v_id is null then
-    raise exception 'NOT_FOUND' using detail = 'Assignment not found.';
-  end if;
-  return v_id;
-end;
-$$;
 
 -- Adds one person to one rubric of a book, after the checks assignReviewer
 -- and reassign share (contract, "Assignment checks", 3 to 7).
@@ -122,13 +81,19 @@ begin
   end if;
 
   -- 5. No current work, and no locked draft, on this rubric. Someone declined
-  -- or removed before starting can be asked again.
+  -- or removed before starting can be asked again. (The old page also lets a
+  -- reviewer decline with a draft.)
+  perform public.coordinator_split_assignment(a.id)
+     from public.document_assignments a
+    where a.document_id = p_document_id and a.reviewer_id = p_reviewer_id and a.rubric_id is null;
   if exists (
     select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
      where a ->> 'rubricId' = p_rubric_id::text
-       and (a -> 'reviewer' ->> 'userId' = p_reviewer_id::text or lower(a -> 'reviewer' ->> 'email') = v_email)
+       and (a -> 'reviewer' ->> 'userId' = p_reviewer_id::text or lower(a -> 'reviewer' ->> 'email') in (v_email, v_sign_in))
        and (a ->> 'state' not in ('declined', 'removed', 'cancelled')
-            or (a ->> 'state' <> 'declined' and jsonb_typeof(a -> 'progress') = 'object'))
+            or (a ->> 'state' <> 'declined' and jsonb_typeof(a -> 'progress') = 'object')
+            or (a -> 'progress' ->> 'criteriaRated')::int + (a -> 'progress' ->> 'commentCount')::int
+               + (a -> 'progress' ->> 'annotationCount')::int > 0)
   ) then
     raise exception 'CONFLICT' using detail = 'This person already has, or had, a review for this rubric.';
   end if;
@@ -146,14 +111,16 @@ begin
 
   -- The old page declines a whole book in review_declines and leaves the rows
   -- open. Mark them declined, as the dashboard shows them, so they no longer
-  -- hold the one open row this person may have per rubric.
+  -- hold the one open row this person may have per rubric. Then forget the
+  -- whole-book decline, so the old page shows them the book again.
   if p_reviewer_id is not null then
     update public.document_assignments a
-       set declined_at = rd.created_at
+       set declined_at = rd.created_at, decline_note = rd.note
       from public.review_declines rd
      where a.document_id = p_document_id and a.reviewer_id = p_reviewer_id
        and rd.document_id = a.document_id and rd.reviewer_id = a.reviewer_id and rd.created_at >= a.created_at
        and a.declined_at is null and a.removed_at is null and a.cancelled_at is null;
+    delete from public.review_declines rd where rd.document_id = p_document_id and rd.reviewer_id = p_reviewer_id;
   end if;
 
   begin
@@ -173,8 +140,6 @@ begin
 end;
 $$;
 
-revoke execute on function public.coordinator_lock_book_of(text) from public, anon, authenticated;
-revoke execute on function public.coordinator_rubric_row(public.document_assignments, uuid) from public, anon, authenticated;
 revoke execute on function public.coordinator_add_assignment(uuid, uuid, uuid, text[], date, uuid, text, text, uuid, text, boolean)
   from public, anon, authenticated;
 
@@ -192,6 +157,7 @@ declare
   v_college uuid;
   v_row     public.document_assignments;
 begin
+  perform public.coordinator_lock_email(p_email);
   -- Lock the book before checking its college, so the college cannot change in between.
   perform 1 from public.documents d where d.id = p_document_id for update;
   v_college := public.coordinator_book_college(v_user, p_document_id);
@@ -232,7 +198,6 @@ declare
   v_view    jsonb;
   v_id      uuid;
 begin
-  perform public.coordinator_lock_book_of(p_assignment_id);
   v_row := public.coordinator_assignment_row(p_assignment_id);
   v_college := public.coordinator_book_college(v_user, v_row.document_id);
   perform public.coordinator_require_active(v_row.document_id);
@@ -273,8 +238,9 @@ declare
   v_college uuid;
   v_view    jsonb;
   v_rubric  uuid;
+  v_id      uuid;
 begin
-  perform public.coordinator_lock_book_of(p_assignment_id);
+  perform public.coordinator_lock_email(p_email);
   v_row := public.coordinator_assignment_row(p_assignment_id);
   v_college := public.coordinator_book_college(v_user, v_row.document_id);
   perform public.coordinator_require_active(v_row.document_id);
@@ -287,7 +253,9 @@ begin
   end if;
   v_rubric := (v_view ->> 'rubricId')::uuid;
 
-  select * into v_old from public.document_assignments a where a.id = public.coordinator_rubric_row(v_row, v_rubric);
+  -- In its own statement: a query does not see rows made while it runs.
+  v_id := public.coordinator_rubric_row(v_row, v_rubric);
+  select * into v_old from public.document_assignments a where a.id = v_id;
   -- The new person is checked while the old one still holds the work, so
   -- reassigning to the same person is refused.
   v_new := public.coordinator_add_assignment(v_user, v_row.document_id, v_rubric, v_old.page_scope, v_old.due_at,
@@ -307,8 +275,8 @@ $$;
 
 -- ── closeCycle ───────────────────────────────────────────────
 -- With unfinished work, or a rubric nobody holds, refuses until asked to
--- cancel the unfinished work. Released reviews stay released. Work begun
--- without an assignment has no row to end and is left as it is.
+-- cancel the unfinished work. Released reviews stay released. Unfinished work
+-- begun without an assignment gets one, so it is counted and ends too.
 
 create or replace function public.coordinator_close_cycle(p_document_id uuid, p_cancel_open_work boolean)
   returns jsonb
@@ -330,12 +298,17 @@ begin
   perform public.coordinator_split_assignment(a.id)
      from public.document_assignments a
     where a.document_id = p_document_id and a.rubric_id is null;
+  insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, accepted_at, created_at)
+  select p_document_id, (a -> 'reviewer' ->> 'userId')::uuid, v_user, (a ->> 'rubricId')::uuid,
+         (a ->> 'acceptedAt')::timestamptz, (a ->> 'assignedAt')::timestamptz
+    from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
+   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released')
+     and not exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
 
   v_work := public.coordinator_assignments_json(array[p_document_id]);
   select coalesce(jsonb_agg(a), '[]') into v_open
     from jsonb_array_elements(v_work) a
-   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released')
-     and exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
+   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released');
   select count(*) into v_nobody
     from public.document_rubrics dr
    where dr.document_id = p_document_id

@@ -5,6 +5,7 @@ import { createMockApi } from '../../lib/coordinator/mock'
 import { createFixtures, MOCK_NOW } from '../../lib/coordinator/mock/fixtures'
 import type { ModelData } from '../../lib/coordinator/model'
 import { createRealApi, type Rpc } from '../../lib/coordinator/real'
+import type { Page } from '../../lib/coordinator/real/page'
 
 const now = () => MOCK_NOW
 const COLLEGE = '00000000-0000-0000-0000-00000000000a'
@@ -14,7 +15,7 @@ const BOOK = '00000000-0000-0000-0000-00000000000b'
 const stub = (answers: Record<string, Awaited<ReturnType<Rpc>>>) => {
   const calls: [string, Record<string, unknown>][] = []
   const rpc: Rpc = async (fn, args) => { calls.push([fn, args]); return answers[fn] ?? { data: null, error: { message: 'no stub' } } }
-  return { calls, api: createRealApi({ rpc, now }) }
+  return { calls, api: createRealApi({ rpc, now, readPage: async () => null }) }
 }
 const snapshotOf = (institutionId: string) => ({ data: { userId: 'jordan', institutionId, data: createFixtures() }, error: null })
 const raised = (message: string, details: string) => ({ data: null, error: { code: 'P0001', message, details } })
@@ -130,7 +131,7 @@ describe('searchReviewers', () => {
   it('uses the database\'s workload totals when it sends them', async () => {
     const db = withBook('doc-active')
     const query = { documentId: BOOK, rubricId: db.docs.find((d) => d.id === BOOK)!.rubricIds[0] }
-    const someone = (await createRealApi({ rpc: async () => answer(withBook('doc-active')), now }).searchReviewers(query))
+    const someone = (await createRealApi({ rpc: async () => answer(withBook('doc-active')), now, readPage: async () => null }).searchReviewers(query))
     const first = someone.ok ? someone.data[0] : null
     db.workload = [{ userId: first!.person.id, activeCount: 7, nextDueAt: '2027-01-02', completed: [{ rubricId: query.rubricId, count: 3 }] }]
     db.assignments = db.assignments.filter((a) => a.docId === BOOK)
@@ -283,6 +284,22 @@ describe('submissions', () => {
     const r = await api.updateSubmission(BOOK, { title: 'New title', thirdPartyDisclosure: null, sourceUrl: undefined })
     expect(r.ok && r.data.id).toBe(BOOK)
     expect(JSON.parse(JSON.stringify(calls))).toEqual([['coordinator_update_submission', { p_document_id: BOOK, p_changes: { title: 'New title', thirdPartyDisclosure: null } }]])
+  })
+
+  it('updateSubmission reads a new link\'s page only when the database asks for it', async () => {
+    const asks = { data: null, error: { code: 'P0001', message: 'CONFLICT', details: 'The new page has not been read yet.', hint: 'page' } }
+    const setup = (page: Page | null) => {
+      const calls: Record<string, unknown>[] = [], read: string[] = []
+      const rpc: Rpc = async (_fn, args) => { calls.push(args); return args.p_page ? answer(withBook('doc-new'), BOOK) : asks }
+      return { calls, read, api: createRealApi({ rpc, now, readPage: async (url) => { read.push(url); return page } }) }
+    }
+    const page = { platform: 'OpenStax', fingerprint: 'ab'.repeat(32) }, changes = { sourceUrl: 'https://x.test/new' }
+    const good = setup(page)
+    expect((await good.api.updateSubmission(BOOK, changes)).ok).toBe(true)
+    expect([good.read, good.calls]).toEqual([['https://x.test/new'], [{ p_document_id: BOOK, p_changes: changes }, { p_document_id: BOOK, p_changes: changes, p_page: page }]])
+    const bad = setup(null)
+    expect(await bad.api.updateSubmission(BOOK, changes)).toMatchObject({ ok: false, error: { code: 'VALIDATION', field: 'sourceUrl' } })
+    expect(bad.calls).toHaveLength(1)
   })
 
   it('refuses ids that are not uuids without asking the database', async () => {

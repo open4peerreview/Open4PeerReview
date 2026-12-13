@@ -73,6 +73,10 @@ begin
       v_row.invitee_name, v_row.invitee_email)
     returning id into v_new;
     v_first := coalesce(v_first, v_new);
+    -- Inserting fills in today's college; none was recorded then.
+    if v_row.credit_institution_id is null then
+      update public.document_assignments set credit_institution_id = null where id = v_new;
+    end if;
     update public.coordinator_events e set assignment_id = v_new
      where e.assignment_id = p_id and e.rubric_id = v_rubric;
   end loop;
@@ -84,6 +88,33 @@ end;
 $$;
 
 revoke execute on function public.coordinator_split_assignment(uuid) from public, anon, authenticated;
+
+-- The row holding one rubric of an open assignment: the row itself, or for an
+-- old whole-book row, the row its split made for that rubric.
+create or replace function public.coordinator_rubric_row(p_row public.document_assignments, p_rubric_id uuid)
+  returns uuid
+  language plpgsql
+  set search_path = ''
+as $$
+declare
+  v_id uuid;
+begin
+  if p_row.rubric_id is not null then
+    return p_row.id;
+  end if;
+  perform public.coordinator_split_assignment(p_row.id);
+  select a.id into v_id
+    from public.document_assignments a
+   where a.document_id = p_row.document_id and a.reviewer_id = p_row.reviewer_id and a.rubric_id = p_rubric_id
+     and a.declined_at is null and a.removed_at is null and a.cancelled_at is null;
+  if v_id is null then
+    raise exception 'NOT_FOUND' using detail = 'Assignment not found.';
+  end if;
+  return v_id;
+end;
+$$;
+
+revoke execute on function public.coordinator_rubric_row(public.document_assignments, uuid) from public, anon, authenticated;
 
 -- ── Key ──────────────────────────────────────────────────────
 
@@ -114,6 +145,42 @@ create unique index if not exists document_assignments_one_open_invite_per_rubri
   on public.document_assignments (document_id, rubric_id, lower(invitee_email))
   where rubric_id is not null and reviewer_id is null
     and declined_at is null and removed_at is null and cancelled_at is null;
+
+-- ── The old assign beside the new one ────────────────────────
+-- The old assign code makes whole-book rows. Not for someone who already has
+-- an assignment on the book, as that code intends, and not on a closed cycle.
+-- Locking the book makes this true when two people assign at the same moment.
+
+create or replace function public.guard_whole_book_assignment()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+declare
+  v_closed timestamptz;
+begin
+  select d.cycle_closed_at into v_closed from public.documents d where d.id = new.document_id for update;
+  if v_closed is not null then
+    raise exception 'This cycle is closed.';
+  end if;
+  if exists (select 1 from public.document_assignments a
+              where a.document_id = new.document_id and a.reviewer_id = new.reviewer_id) then
+    return null;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_whole_book_assignment() from public, anon, authenticated;
+
+-- Runs after trg_guard_document_assignments_columns (triggers run by name),
+-- which empties the rubric of a client's insert.
+create or replace trigger trg_guard_whole_book_assignment
+  before insert on public.document_assignments
+  for each row
+  when (new.rubric_id is null)
+  execute function public.guard_whole_book_assignment();
 
 -- ── One answer no longer declines the others ─────────────────
 

@@ -167,8 +167,9 @@ create index if not exists documents_managing_institution_id
   on public.documents (managing_institution_id);
 
 -- Only the team and the coordinator API (service role, database functions)
--- set who manages, submitted or closed a book, and whose email it waits for (a
--- new account with that email gets the book). A client's insert gets them
+-- set who manages, submitted or closed a book, and whose email it waits for
+-- (author_email: a new account with that email gets the book; empty once the
+-- author has joined). A client's insert gets them
 -- empty, and its update cannot change them.
 create or replace function public.guard_documents_managed_columns()
   returns trigger

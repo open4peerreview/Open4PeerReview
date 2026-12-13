@@ -98,15 +98,16 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
       const d = db.docs.find((x) => x.id === documentId) ?? fail('NOT_FOUND', 'Book not found.')
       if (!canManage(input.institutionId)) fail('FORBIDDEN', 'You do not have access to this college.')
       // The submitter names the author once. After that the managing college does.
-      if (!d.authorEmail && d.submittedById !== u.id) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
-      if (d.authorEmail && !canManage(d.managingId)) fail('FORBIDDEN', 'Only the college that manages this book can change its author.')
+      const named = !!d.authorEmail || d.authorId !== d.submittedById || db.events.some((e) => e.docId === d.id && e.type === 'author_set')
+      if (!named && d.submittedById !== u.id) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
+      if (named && !canManage(d.managingId)) fail('FORBIDDEN', 'Only the college that manages this book can change its author.')
       if (d.closedAt) fail('CONFLICT', 'This cycle is closed.')
-      if (d.authorId !== d.submittedById) fail('CONFLICT', 'The author has already joined.')
+      if (named && !d.authorEmail) fail('CONFLICT', 'The author has already joined.')
       if (d.acceptedAt && input.institutionId !== d.managingId) fail('CONFLICT', 'An accepted book cannot move to another college.')
       if (!isEmail(input.authorEmail)) fail('VALIDATION', 'Enter a valid email.', { field: 'authorEmail' })
       const author = db.users.find((x) => same(x.email, input.authorEmail))
       if (db.assignments.some((a) => a.docId === d.id && isCurrent(a) && same(a.reviewer.email, input.authorEmail))) fail('CONFLICT', 'This person is reviewing the book.')
-      d.authorEmail = input.authorEmail.trim().toLowerCase(); d.managingId = input.institutionId
+      d.authorEmail = author ? null : input.authorEmail.trim().toLowerCase(); d.managingId = input.institutionId
       if (author) d.authorId = author.id
       else email(notices)
       event(d.id, 'author_set')

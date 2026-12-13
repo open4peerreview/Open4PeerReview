@@ -428,13 +428,11 @@ export async function createDocumentAssignments(
   const taken = new Set((existing ?? []).map(a => a.reviewer_id))
   const newIds = reviewerIds.filter(id => !taken.has(id))
   if (newIds.length > 0) {
-    // One insert each, so one duplicate does not undo the others.
-    const results = await Promise.all(newIds.map(reviewerId => supabase
+    // All or none. The database skips anyone assigned at the same moment by another request.
+    const { error } = await supabase
       .from('document_assignments')
-      .insert({ document_id: documentId, reviewer_id: reviewerId, assigned_by: assignedBy })))
-    // 23505: assigned at the same moment by another request, which is fine.
-    const failed = results.find(r => r.error && r.error.code !== '23505')
-    if (failed) throw failed.error
+      .insert(newIds.map(reviewerId => ({ document_id: documentId, reviewer_id: reviewerId, assigned_by: assignedBy })))
+    if (error) throw error
   }
 
   // Every rubric assigned to the document gets its own review row per reviewer —
@@ -460,7 +458,7 @@ export async function createDocumentAssignments(
 
   // Pre-create review rows with status 'assigned' for each reviewer × rubric pair.
   // Ignore duplicates — reviewers who already have a review row keep their existing status
-  await supabase
+  const { error: reviewsError } = await supabase
     .from('reviews')
     .upsert(
       reviewerIds.flatMap(reviewerId => rubricIds.map(rubricId => ({
@@ -471,6 +469,7 @@ export async function createDocumentAssignments(
       }))),
       { onConflict: 'document_id,rubric_id,reviewer_id', ignoreDuplicates: true }
     )
+  if (reviewsError) throw reviewsError
 }
 
 /** Get a fresh signed URL for a document (call before serving to reviewer) */

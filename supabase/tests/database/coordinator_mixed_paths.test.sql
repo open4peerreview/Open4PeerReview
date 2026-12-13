@@ -4,7 +4,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(47);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing.
@@ -266,6 +266,73 @@ select is(pg_temp.err($$ select public.coordinator_update_submission('ad000000-0
 select is(pg_temp.value($$ select details ->> 'to' from public.coordinator_events where document_id = 'ad000000-0000-0000-0000-000000000003' and type = 'submission_edited' $$),
   'Accessibility, Copy Editing, Copyright Review', 'edit: an added rubric goes last, as it is stored');
 select is(pg_temp.value($$ select count(*) from public.document_rubrics where document_id = 'ad000000-0000-0000-0000-000000000003' $$), '3', 'edit: the rubric is added');
+
+-- ── The author is whoever joined, not an email ───────────────
+-- Own: Mia submits her own book under her own email.
+
+reset role;
+insert into public.documents (id, author_id, title, authors, subject_matter, file_type, is_draft, submission_scope,
+                              coordinator_released_at, managing_institution_id, created_at) values
+  ('ad000000-0000-0000-0000-000000000006', 'bd000000-0000-0000-0000-000000000001', 'Mx Own', 'X', 'biology', 'pdf', false, '{organization}',
+   '2026-12-01 09:00+00', 'cd000000-0000-0000-0000-000000000001', '2026-12-01 08:05+00'),
+  ('ad000000-0000-0000-0000-000000000007', 'bd000000-0000-0000-0000-000000000010', 'Mx Invite', 'X', 'biology', 'pdf', false, '{organization}',
+   '2026-12-01 09:00+00', 'cd000000-0000-0000-0000-000000000001', '2026-12-01 08:06+00'),
+  ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000010', 'Mx Decline', 'X', 'biology', 'pdf', false, '{organization}',
+   '2026-12-01 09:00+00', 'cd000000-0000-0000-0000-000000000001', '2026-12-01 08:07+00');
+insert into public.document_rubrics (document_id, rubric_id, assigned_at)
+select d.id, r.id, d.created_at + r.k * interval '1 second'
+  from public.documents d
+  cross join (values ('a0000001-0000-0000-0000-000000000001'::uuid, 1), ('a0000002-0000-0000-0000-000000000002'::uuid, 2),
+                     ('a0000003-0000-0000-0000-000000000003'::uuid, 3)) r(id, k)
+ where d.title = 'Mx Decline' or (d.title in ('Mx Own', 'Mx Invite') and r.k < 3);
+
+set local role authenticated;
+select pg_temp.sign_in('bd000000-0000-0000-0000-000000000001');
+select is(pg_temp.err($$ select public.coordinator_register_submission('ad000000-0000-0000-0000-000000000006', 'mx-coord@example.test', 'cd000000-0000-0000-0000-000000000001') $$),
+  'no error', 'own: the submitter can name themselves');
+select is(pg_temp.err($$ select public.coordinator_register_submission('ad000000-0000-0000-0000-000000000006', 'mx-author@example.test', 'cd000000-0000-0000-0000-000000000001') $$),
+  'CONFLICT: The author has already joined.', 'own: the book then cannot go to someone else');
+reset role;
+update auth.users set email = 'mx-coord-new@example.test' where id = 'bd000000-0000-0000-0000-000000000001';
+update public.users set email = 'mx-coord-new@example.test', roles = '{coordinator,reviewer}' where id = 'bd000000-0000-0000-0000-000000000001';
+insert into auth.users (id, email, email_confirmed_at) values ('bd000000-0000-0000-0000-000000000020', 'mx-coord@example.test', now());
+select is(pg_temp.value($$ select author_id from public.documents where id = 'ad000000-0000-0000-0000-000000000006' $$),
+  'bd000000-0000-0000-0000-000000000001', 'own: whoever later gets the author''s old email does not get the book');
+set local role authenticated;
+select is(pg_temp.err($$ select public.coordinator_assign_reviewer('ad000000-0000-0000-0000-000000000006', 'a0000001-0000-0000-0000-000000000001', null, null,
+  'bd000000-0000-0000-0000-000000000001', null, null, null, null, false) $$),
+  'VALIDATION: Authors cannot review their own book. (reviewer)', 'own: the author cannot review it under a new email');
+
+-- ── An invitation beside an old whole-book assignment ────────
+-- Two was invited to A by an email they did not use yet, then assigned the whole book on the old page.
+
+select is(pg_temp.err($$ select public.coordinator_assign_reviewer('ad000000-0000-0000-0000-000000000007', 'a0000001-0000-0000-0000-000000000001', null, null,
+  null, 'Ro Two', 'mx-two-new@example.test', null, 'unpaid', false) $$), 'no error', 'invite: by an email without an account');
+insert into public.document_assignments (document_id, reviewer_id, assigned_by) values
+  ('ad000000-0000-0000-0000-000000000007', 'bd000000-0000-0000-0000-000000000012', 'bd000000-0000-0000-0000-000000000001');
+reset role;
+update auth.users set email = 'mx-two-new@example.test' where id = 'bd000000-0000-0000-0000-000000000012';
+select is(pg_temp.states('ad000000-0000-0000-0000-000000000007', 'bd000000-0000-0000-0000-000000000012'),
+  'Accessibility=awaiting_acceptance, Copy Editing=awaiting_acceptance', 'invite: each rubric once after they confirm that email');
+set local role authenticated;
+select is(pg_temp.err($$ select public.coordinator_close_cycle('ad000000-0000-0000-0000-000000000007', true) $$), 'no error', 'invite: the cycle can still close');
+
+-- ── An old decline and reviews nobody assigned ───────────────
+-- Five began A and the old page declined the book; then began Copyright.
+
+reset role;
+insert into public.reviews (document_id, rubric_id, reviewer_id, status, notes, created_at) values
+  ('ad000000-0000-0000-0000-000000000008', 'a0000001-0000-0000-0000-000000000001', 'bd000000-0000-0000-0000-000000000015', 'in_progress', 'Half done', '2026-12-02 08:00+00'),
+  ('ad000000-0000-0000-0000-000000000008', 'a0000003-0000-0000-0000-000000000003', 'bd000000-0000-0000-0000-000000000015', 'in_progress', 'New', '2026-12-04 08:00+00');
+insert into public.review_declines (document_id, reviewer_id, note, created_at) values
+  ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015', 'Busy', '2026-12-03 08:00+00');
+select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015'),
+  'Accessibility=declined, Copyright Review=in_progress', 'unassigned: a decline does not end work begun after it');
+set local role authenticated;
+select is(pg_temp.err($$ select public.coordinator_assign_reviewer('ad000000-0000-0000-0000-000000000008', 'a0000002-0000-0000-0000-000000000002', null, null,
+  'bd000000-0000-0000-0000-000000000015', null, null, null, null, false) $$), 'no error', 'unassigned: another rubric can be assigned');
+select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015'),
+  'Accessibility=declined, Copy Editing=awaiting_acceptance, Copyright Review=in_progress', 'unassigned: the declined work stays declined');
 
 select * from finish();
 rollback;

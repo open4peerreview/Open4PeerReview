@@ -15,7 +15,7 @@
 -- Errors: message = the contract code; detail = text safe to show; for
 -- VALIDATION, hint = the field.
 -- Test: supabase/tests/database/coordinator_answer.test.sql
--- Adds functions only. Safe to run more than once.
+-- Adds functions and one trigger. Safe to run more than once.
 
 -- The caller's assignments on a book that wait for an answer, as the
 -- dashboard shows them; CONFLICT if there are none or the cycle is closed. The
@@ -48,6 +48,28 @@ $$;
 
 revoke execute on function public.coordinator_my_waiting(uuid, uuid) from public, anon, authenticated;
 
+-- The old accept writes document_acceptances, which then updates the
+-- assignments: the opposite order to acceptDocument. Locking the book first, as
+-- everything else does, keeps the two from waiting for each other.
+create or replace function public.lock_book_before_acceptance()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  perform 1 from public.documents d where d.id = new.document_id for no key update;
+  return new;
+end;
+$$;
+
+revoke execute on function public.lock_book_before_acceptance() from public, anon, authenticated;
+
+create or replace trigger trg_lock_book_before_acceptance
+  before insert or update on public.document_acceptances
+  for each row
+  execute function public.lock_book_before_acceptance();
+
 -- ── acceptDocument ───────────────────────────────────────────
 -- Returns the caller's work, as coordinator_my_assignments does, and the ids
 -- just accepted.
@@ -62,7 +84,9 @@ declare
   v_user uuid := public.coordinator_caller();
   v_list jsonb;
 begin
-  perform 1 from public.documents d where d.id = p_document_id for update;
+  -- "No key": a review the old pages are adding can finish meanwhile, instead of
+  -- each waiting for the other.
+  perform 1 from public.documents d where d.id = p_document_id for no key update;
   v_list := public.coordinator_my_waiting(v_user, p_document_id);
 
   update public.document_assignments

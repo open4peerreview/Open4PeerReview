@@ -7,7 +7,8 @@
 -- for that email, and any assignment waiting for it, move to their account.
 --
 -- A book submitted for someone else stays with its submitter (author_id) until
--- the author joins, so the author pages keep working unchanged
+-- the author joins, so the author pages keep working unchanged. Until then
+-- author_email is the email it waits for; joining empties it, for good
 -- (11_Compatibility_Audit.md, section 4; 12_Blueprint_v0.5.md).
 --
 -- Errors: message = the contract code; detail = text safe to show; for
@@ -69,8 +70,8 @@ begin
     raise exception 'FORBIDDEN' using detail = 'You do not have access to this college.';
   end if;
   -- The submitter names the author once. After that the managing college does.
-  if v_doc.author_email is null then
-    if coalesce(v_doc.submitted_by, v_doc.author_id) <> v_user then
+  if v_doc.submitted_by is null then
+    if v_doc.author_id <> v_user then
       raise exception 'FORBIDDEN' using detail = 'Only the person who submitted this book can do this.';
     end if;
   elsif v_doc.managing_institution_id is null or not public.coordinator_can_manage(v_user, v_doc.managing_institution_id) then
@@ -79,7 +80,7 @@ begin
   if v_doc.cycle_closed_at is not null then
     raise exception 'CONFLICT' using detail = 'This cycle is closed.';
   end if;
-  if v_doc.submitted_by is not null and v_doc.author_id <> v_doc.submitted_by then
+  if v_doc.submitted_by is not null and v_doc.author_email is null then
     raise exception 'CONFLICT' using detail = 'The author has already joined.';
   end if;
   if v_doc.coordinator_released_at is not null and p_institution_id is distinct from v_doc.managing_institution_id then
@@ -108,7 +109,7 @@ begin
    limit 1;
 
   update public.documents
-     set author_email = v_email,
+     set author_email = case when v_author is null then v_email end,
          managing_institution_id = p_institution_id,
          submitted_by = coalesce(v_doc.submitted_by, v_doc.author_id),
          author_id = coalesce(v_author, v_doc.author_id)
@@ -296,9 +297,9 @@ $$;
 -- ── Joining after sign-up ────────────────────────────────────
 -- When a sign-in email is confirmed (at sign-up or later), a book submitted
 -- for it moves to that account, and so does every assignment waiting for it,
--- unless the person already holds that rubric of that book. No one becomes both
--- author and reviewer of a book: the second stays as it is, for the college to
--- correct. Never stops a sign-up: a failure here is logged and skipped, and
+-- unless the person already holds that rubric of that book (an old whole-book
+-- assignment is split first, to compare by rubric). No one becomes both author
+-- and reviewer of a book: the second stays as it is, for the college to correct. Never stops a sign-up: a failure here is logged and skipped, and
 -- naming the author again, or assigning again, links it.
 
 create or replace function public.coordinator_link_confirmed_email()
@@ -316,12 +317,20 @@ begin
   begin
     perform public.coordinator_lock_email(new.email);
     -- Lock the books first: whoever is being assigned one of them now is then seen below.
-    perform 1 from public.documents d where d.author_email = lower(new.email) order by d.id for update;
+    perform 1 from public.documents d
+      where d.author_email = lower(new.email)
+         or d.id in (select a.document_id from public.document_assignments a
+                      where a.reviewer_id is null and lower(a.invitee_email) = lower(new.email))
+      order by d.id for update;
     update public.documents d
-       set author_id = new.id
+       set author_id = new.id, author_email = null
      where d.author_email = lower(new.email)
-       and d.submitted_by is not null and d.author_id = d.submitted_by
        and not public.coordinator_is_reviewing(d.id, new.id);
+    perform public.coordinator_split_assignment(b.id)
+       from public.document_assignments b
+      where b.reviewer_id = new.id and b.rubric_id is null
+        and exists (select 1 from public.document_assignments a
+                     where a.document_id = b.document_id and a.reviewer_id is null and lower(a.invitee_email) = lower(new.email));
     update public.document_assignments a
        set reviewer_id = new.id
      where a.reviewer_id is null and lower(a.invitee_email) = lower(new.email)

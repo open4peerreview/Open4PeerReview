@@ -101,23 +101,22 @@ src as (
     from public.document_assignments a
     join docs d on d.id = a.document_id
   union all
-  select md5(rv.document_id::text || ':' || rv.reviewer_id::text)::uuid, rv.document_id, rv.reviewer_id, null::uuid,
-         null::text[], null::date, min(rv.created_at), null::timestamptz, null::timestamptz, null::timestamptz,
+  select md5(rv.document_id::text || ':' || rv.reviewer_id::text)::uuid, rv.document_id, rv.reviewer_id, rv.rubric_id,
+         null::text[], null::date, rv.created_at, null::timestamptz, null::timestamptz, null::timestamptz,
          null::text, u.institution_id, null::text, null::timestamptz, null::uuid, null::text, null::text,
-         min(rv.created_at), true
+         rv.created_at, true
     from public.reviews rv
     join docs d on d.id = rv.document_id
     join public.users u on u.id = rv.reviewer_id
    where not exists (select 1 from public.document_assignments a
                       where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
                         and (a.rubric_id is null or a.rubric_id = rv.rubric_id))
-   group by rv.document_id, rv.reviewer_id, u.institution_id
 ),
 -- One row per assignment and rubric. A row made before step 3 has no rubric:
 -- it covers each rubric the reviewer has a review for, or, before any review
 -- exists, every rubric of the book.
 asg as (
-  select a.*, r.rubric, a.rubric_id is null as legacy
+  select a.*, r.rubric, a.rubric_id is null or a.unassigned as legacy
     from src a
     cross join lateral (
       select a.rubric_id as rubric
@@ -127,9 +126,6 @@ asg as (
         from public.reviews rv
        where a.rubric_id is null
          and rv.document_id = a.document_id and rv.reviewer_id = a.reviewer_id
-         and not (a.unassigned and exists (
-               select 1 from public.document_assignments b
-                where b.document_id = rv.document_id and b.reviewer_id = rv.reviewer_id and b.rubric_id = rv.rubric_id))
       union
       select dr.rubric_id
         from public.document_rubrics dr

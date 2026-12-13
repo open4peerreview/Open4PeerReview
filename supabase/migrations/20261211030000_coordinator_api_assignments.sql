@@ -74,9 +74,9 @@ begin
     v_college := p_institution_id;
   end if;
 
-  -- 4. Not the author: by email once one is named, otherwise the author's account.
+  -- 4. Not the author: the email the book waits for, or the author's account.
   if (v_doc.author_email is not null and v_doc.author_email in (v_email, v_sign_in))
-     or (p_reviewer_id = v_doc.author_id and (v_doc.submitted_by is null or v_doc.author_id <> v_doc.submitted_by)) then
+     or (v_doc.author_email is null and p_reviewer_id = v_doc.author_id) then
     raise exception 'VALIDATION' using detail = 'Authors cannot review their own book.', hint = v_field;
   end if;
 
@@ -111,7 +111,8 @@ begin
 
   -- The old page declines a whole book in review_declines and leaves the rows
   -- open. Mark them declined, as the dashboard shows them, so they no longer
-  -- hold the one open row this person may have per rubric. Then forget the
+  -- hold the one open row this person may have per rubric. Declined work begun
+  -- without an assignment gets a row to keep the answer. Then forget the
   -- whole-book decline, so the old page shows them the book again.
   if p_reviewer_id is not null then
     update public.document_assignments a
@@ -120,6 +121,12 @@ begin
      where a.document_id = p_document_id and a.reviewer_id = p_reviewer_id
        and rd.document_id = a.document_id and rd.reviewer_id = a.reviewer_id and rd.created_at >= a.created_at
        and a.declined_at is null and a.removed_at is null and a.cancelled_at is null;
+    insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, accepted_at, created_at, declined_at, decline_note)
+    select p_document_id, p_reviewer_id, p_user_id, (a ->> 'rubricId')::uuid, (a ->> 'acceptedAt')::timestamptz,
+           (a ->> 'assignedAt')::timestamptz, (a ->> 'endedAt')::timestamptz, a ->> 'declineNote'
+      from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
+     where a -> 'reviewer' ->> 'userId' = p_reviewer_id::text and a ->> 'state' = 'declined'
+       and not exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
     delete from public.review_declines rd where rd.document_id = p_document_id and rd.reviewer_id = p_reviewer_id;
   end if;
 
@@ -308,7 +315,9 @@ begin
   v_work := public.coordinator_assignments_json(array[p_document_id]);
   select coalesce(jsonb_agg(a), '[]') into v_open
     from jsonb_array_elements(v_work) a
-   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released');
+   where a ->> 'state' not in ('declined', 'removed', 'cancelled', 'released')
+     -- Work saved without an assignment since the insert above is left as if saved after closing.
+     and exists (select 1 from public.document_assignments x where x.id::text = a ->> 'id');
   select count(*) into v_nobody
     from public.document_rubrics dr
    where dr.document_id = p_document_id

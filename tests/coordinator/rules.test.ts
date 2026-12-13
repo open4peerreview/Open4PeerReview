@@ -301,6 +301,12 @@ describe('submit and check (ST-1, ST-2)', () => {
     const d = db.docs.find((x) => x.id === 'doc-invited')!; d.authorId = 'jordan'; d.authorEmail = 'q@y.zz'; d.closedAt = MOCK_NOW
     expect(await code(api.registerSubmission('doc-invited', { authorEmail: 'z@y.zz', institutionId: 'college-a' }))).toBe('CONFLICT')
   })
+  it('does not move a book once its submitter named themselves', async () => {
+    const { api, db } = setup()
+    const id = submitted(db, 'jordan')
+    await ok(api.registerSubmission(id, { authorEmail: 'jordan@example.test', institutionId: 'college-a' }))
+    expect(await code(api.registerSubmission(id, { authorEmail: 'z@y.zz', institutionId: 'college-a' }))).toBe('CONFLICT')
+  })
   it('logs each changed field with the old and new value', async () => {
     const { api } = setup()
     await ok(api.updateSubmission('doc-new', { title: ' Statistics ', license: 'cc_by_sa', rubricIds: ['r-access'], authors: 'P. Patel', subjectMatter: 'biology', thirdPartyDisclosure: 'Photos' }))

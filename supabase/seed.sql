@@ -319,6 +319,11 @@ INSERT INTO auth.identities (
    'email', now(), now(), now())
 ON CONFLICT (provider_id, provider) DO NOTHING;
 
+-- The app adds a college to institutions before saving it on a profile.
+-- users.institution_id is derived from this row.
+INSERT INTO public.institutions (name) VALUES ('Test University')
+ON CONFLICT (name) DO NOTHING;
+
 -- Finalize role/roles/onboarding on the trigger-created public.users rows.
 -- `roles` drives actual dashboard routing/authorization; `role` only matters
 -- for current_user_role()-based RLS and the admin bypass in

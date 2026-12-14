@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(25);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -178,6 +178,27 @@ select is((select string_agg(distinct a ->> 'state', ',') from jsonb_array_eleme
 select is((select a ->> 'state' from jsonb_array_elements(public.coordinator_assignments_json(array['a8000000-0000-0000-0000-000000000001'::uuid])) a
             where a -> 'reviewer' ->> 'userId' = 'b8000000-0000-0000-0000-000000000013'),
   'awaiting_acceptance', 'old decline: work assigned afterwards is not');
+
+-- Old decline with one row per rubric: ends the open row only.
+insert into public.documents (id, author_id, title, file_type, coordinator_released_at)
+values ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000010', 'Ky Ended', 'pdf', now());
+insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, removed_at, cancelled_at) values
+  ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000011', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', now(), null),
+  ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000011', 'b8000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', null, null),
+  ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000012', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', null, now());
+insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+values ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000011', 'a0000001-0000-0000-0000-000000000001', 'in_progress');
+select lives_ok($$ insert into public.review_declines (document_id, reviewer_id, note)
+  values ('a8000000-0000-0000-0000-000000000004', 'b8000000-0000-0000-0000-000000000011', 'No time') $$,
+  'old decline: work started on a rubric that was taken away does not block it');
+select is((select decline_note from public.document_assignments
+            where document_id = 'a8000000-0000-0000-0000-000000000004' and rubric_id = 'a0000002-0000-0000-0000-000000000002'),
+  'No time', 'old decline: the open rubric is declined');
+select is((select count(*) from public.document_assignments
+            where document_id = 'a8000000-0000-0000-0000-000000000004' and declined_at is not null)::int, 1,
+  'old decline: removed and cancelled assignments keep their own ending');
+select is((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
+  'old decline: the book goes back once nobody has open work, whatever ended the rest');
 
 select * from finish();
 rollback;

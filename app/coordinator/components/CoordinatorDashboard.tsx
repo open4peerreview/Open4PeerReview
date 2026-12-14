@@ -4,6 +4,7 @@ import { TABS, type CycleEvent, type Result, type Tab } from '@/lib/coordinator/
 import { CoordinatorDashboardClient } from './CoordinatorDashboardClient'
 import { LegacyCoordinatorDashboard } from './LegacyCoordinatorDashboard'
 import { MembersSection } from './MembersSection'
+import { MembersTables } from './MembersTables'
 
 // Coordinator Dashboard R1, Part 1 (#39): the dashboard on the API contract.
 // Data comes only from getCoordinatorApi(), called here on the server. This file
@@ -41,23 +42,41 @@ export async function CoordinatorDashboard({ tab, book, college }: CoordinatorDa
         initialTab={isTab(tab) ? tab : 'need-assignment'}
         initialBookId={null}
         initialHistory={null}
+        overview={null}
         membersTable={<MembersSection />}
       />
     )
   }
 
   const openBook = book && dashboard.data.books.some(b => b.id === book) ? book : null
-  const initialHistory: Result<CycleEvent[]> | null = openBook ? await api.getHistory(openBook) : null
+  const [initialHistory, homeWork, overview] = await Promise.all([
+    openBook ? api.getHistory(openBook) : Promise.resolve<Result<CycleEvent[]> | null>(null),
+    // Part 8 (ST-16): this college's reviewers working for other colleges.
+    api.listHomeReviewerWork(college || undefined),
+    // Part 9 (ST-19, ST-21): only a district account may ask for it.
+    dashboard.data.access === 'district' ? api.getDistrictOverview() : Promise.resolve(null),
+  ])
 
   return (
     <CoordinatorDashboardClient
+      // Another college starts clean: no open dialog, search or message carries over.
+      key={dashboard.data.institution.id}
       dashboard={dashboard.data}
       notices={dashboard.notices}
       error={null}
       initialTab={isTab(tab) ? tab : 'need-assignment'}
       initialBookId={openBook}
       initialHistory={initialHistory}
-      membersTable={<MembersSection />}
+      overview={overview}
+      membersTable={
+        <MembersTables
+          institution={dashboard.data.institution}
+          reviewers={dashboard.data.reviewers}
+          rubrics={dashboard.data.rubrics}
+          homeWork={homeWork}
+          domains={<MembersSection sections={['domains']} />}
+        />
+      }
     />
   )
 }

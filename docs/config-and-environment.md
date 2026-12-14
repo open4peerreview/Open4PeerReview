@@ -120,6 +120,54 @@ For quick one-off backend inspection, the read-only Supabase MCP server (or a
 Supabase CLI **branch** of a hosted project) is often simpler than standing up
 the full local stack.
 
+### Quick sign-in as a seeded account (local only)
+
+With the local stack running (`npx supabase start`, seeded from
+`supabase/seed.sql`) and `.env.local` pointing `NEXT_PUBLIC_SUPABASE_URL` at
+it (e.g. `http://127.0.0.1:54321`), `npm run dev` shows a **"Dev: sign in as…"**
+row on `/login`: Reviewer, Author, Coordinator, Admin. One click signs in as
+that `@example.test` account and lands on its dashboard (Admin lands on
+`/coordinator`).
+
+The buttons link to `GET /dev/login?as=<reviewer|author|coordinator|admin>`
+(an optional `&next=/path` is kept, like on `/login`), which you can also open
+directly or bookmark.
+
+- **Guard:** both the route and the buttons check on the server that
+  `NODE_ENV === 'development'` **and** `NEXT_PUBLIC_SUPABASE_URL`'s host is
+  `localhost`, `127.0.0.1` or `::1` (and `VERCEL` is unset). Otherwise the
+  buttons don't render and `/dev/login` returns 404 — so it never works against
+  the hosted project, on Vercel previews, or in `next build`/`next start`.
+  Logic lives in `lib/dev-login.ts`; tests in `tests/dev-quick-login/`.
+- **Password:** read from `DEV_SEED_PASSWORD` if set, otherwise from the
+  `crypt('…')` call in `supabase/seed.sql`. Nothing extra to configure.
+- **"Sign-in failed"** means the local stack isn't running or wasn't seeded:
+  `npx supabase start`, then `npx supabase db reset` to re-apply the seed.
+
+### Emails from Supabase Auth
+
+Links in sign-up and password-reset emails go to `/auth/confirm` with a token hash, which the
+server verifies, so they work on any device.
+
+- **Local:** sign-up asks for confirmation, as on the hosted projects. Read the
+  mail at http://localhost:54324. Links go to `http://localhost:3000`. The
+  templates are in `supabase/templates/`. In the first seconds after
+  `npx supabase start` a mail can still use Supabase's default template; sign up
+  again a minute later.
+- **Staging and production:** set these by hand in each project's dashboard,
+  under Authentication. Merging code does not change them.
+  1. Email Templates → Confirm signup: the same link as in the local template,
+     `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
+  2. Email Templates → Reset password: the link in `recovery.html`, the same
+     with `type=recovery`.
+  3. URL Configuration → Site URL: that environment's own address. Redirect
+     URLs: add `<that address>/auth/callback**`, which reset links use until
+     step 2 is done.
+
+  Until steps 1 and 2 are done, emails keep the old link. It works only in the
+  browser that asked for it; elsewhere the page explains that the link is not
+  valid.
+
 ## Type regeneration
 
 `types/database.types.ts` is **generated, never hand-edited**. Whenever the

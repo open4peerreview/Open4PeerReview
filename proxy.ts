@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { dashboardForRoles, safeNextPath } from '@/lib/auth/redirects'
 
 export async function proxy(request: NextRequest) {
   // supabaseResponse must be returned (or have its cookies copied) so that
@@ -43,8 +44,7 @@ export async function proxy(request: NextRequest) {
   // A same-origin relative path carried via ?next= (e.g. the extension's Console
   // link bouncing an unauthenticated tab through /login) — never trust an
   // absolute/external URL here.
-  const rawNext = request.nextUrl.searchParams.get('next')
-  const next = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null
+  const next = safeNextPath(request.nextUrl.searchParams.get('next'))
 
   // Logged-in users hitting auth pages → send to where they were headed, else
   // their role-based dashboard
@@ -58,12 +58,7 @@ export async function proxy(request: NextRequest) {
       .eq('id', user.id)
       .maybeSingle()
 
-    const roles: string[] = profile?.roles ?? []
-    let destination = '/reviewer'
-    if (roles.includes('coordinator')) destination = '/coordinator'
-    else if (roles.includes('author')) destination = '/author'
-
-    return redirectWithCookies(new URL(destination, request.url))
+    return redirectWithCookies(new URL(dashboardForRoles(profile?.roles ?? []), request.url))
   }
 
   // Unauthenticated users hitting protected pages → send to login, preserving

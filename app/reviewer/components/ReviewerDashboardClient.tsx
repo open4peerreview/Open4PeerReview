@@ -4,13 +4,14 @@ import { useState, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { acceptDocument, declineDocument } from '@/app/coordinator/actions'
 import { acceptMyDocument, declineMyDocument } from '@/app/coordinator/contract-actions'
-import type { ApiError, Notice } from '@/lib/coordinator/types'
+import type { ApiError, Notice, Result } from '@/lib/coordinator/types'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { Banner } from '@/components/ui/Banner'
 
-type SortOrder = 'az' | 'recent' | 'oldest'
+import { compareCards, type SortOrder } from './cardOrder'
+
 type Tab = 'my-reviews' | 'active-public' | 'active-private' | 'completed' | 'completed-public' | 'completed-private' | 'task-pool'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
 import { DashboardSidebar } from '@/components/patterns/DashboardSidebar'
@@ -36,13 +37,15 @@ interface Props {
   source?: 'legacy' | 'contract'
   notices?: Notice[]
   error?: ApiError | null
+  /** The assignments are right, but titles, authors and progress did not load. */
+  detailsFailed?: boolean
 }
 
 /** ST-7: the one line that tells reviewers what coordinators can and cannot see. */
 const PROGRESS_NOTE = 'Coordinators can see how far along each review is (criteria rated, comments, annotations), never what you wrote.'
 
 export function ReviewerDashboardClient({
-  displayName: _displayName, activeCards, completedCards, taskCards, source = 'legacy', notices = [], error = null,
+  displayName: _displayName, activeCards, completedCards, taskCards, source = 'legacy', notices = [], error = null, detailsFailed = false,
 }: Props) {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -56,16 +59,27 @@ export function ReviewerDashboardClient({
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ error: ApiError | null; notices: Notice[] }>({ error: null, notices: [] })
 
+  /** Runs one answer through the contract. A lost connection is shown too, and never leaves the buttons disabled. */
+  const answer = async (id: string, write: () => Promise<Result<unknown>>) => {
+    setPendingId(id)
+    try {
+      const result = await write()
+      setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
+      return result.ok
+    } catch {
+      setFeedback({ error: { code: 'CONFLICT', message: 'Your answer may not have been saved.' }, notices: [] })
+      return false
+    } finally {
+      setPendingId(null)
+    }
+  }
+
   const accept = async (id: string) => {
     if (source !== 'contract') {
       await acceptDocument(id)
       return true
     }
-    setPendingId(id)
-    const result = await acceptMyDocument(id)
-    setPendingId(null)
-    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
-    return result.ok
+    return answer(id, () => acceptMyDocument(id))
   }
 
   const decline = async (id: string, note: string) => {
@@ -73,11 +87,7 @@ export function ReviewerDashboardClient({
       await declineDocument(id, note)
       return true
     }
-    setPendingId(id)
-    const result = await declineMyDocument(id, note)
-    setPendingId(null)
-    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
-    return result.ok
+    return answer(id, () => declineMyDocument(id, note))
   }
 
   // Clear ?submitted from the URL so a refresh doesn't re-show the modal
@@ -106,7 +116,7 @@ export function ReviewerDashboardClient({
   // ── My Reviews ──────────────────────────────────────────────────────────────
 
   const getCardStatus = (card: typeof activeCards[number]) =>
-    card.rubrics.some(r => r.ratedCount > 0 || r.status === 'in_progress' || r.status === 'returned') ? 'in-progress' : 'not-started'
+    card.rubrics.some(r => r.ratedCount > 0 || r.started) ? 'in-progress' : 'not-started'
 
   const baseActiveCards =
     activeTab === 'active-public'  ? activeCards.filter(c => c.publicReview === true) :
@@ -218,6 +228,11 @@ export function ReviewerDashboardClient({
         {error && (
           <Banner tone="error" className="mb-6" title="Your assignments could not be loaded">{error.message}</Banner>
         )}
+        {detailsFailed && (
+          <Banner tone="warning" className="mb-4" title="Book details and progress could not be loaded">
+            Your assignments below are right and your work is safe. Reload the page to see titles, authors and progress.
+          </Banner>
+        )}
         {notices.map(n => <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>)}
         {feedback.error && (
           <Banner tone="error" className="mb-4" onDismiss={() => setFeedback(f => ({ ...f, error: null }))}>
@@ -230,12 +245,8 @@ export function ReviewerDashboardClient({
 
         {/* Active Reviews tab */}
         {(['my-reviews', 'active-public', 'active-private'] as Tab[]).includes(activeTab) && (() => {
-          const sortedCards = [...filteredActiveCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.claimedAt).getTime()
-            const db = new Date(b.claimedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredActiveCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.claimedAt }, { title: b.title, date: b.claimedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">
@@ -264,12 +275,8 @@ export function ReviewerDashboardClient({
 
         {/* Completed tab */}
         {(['completed', 'completed-public', 'completed-private'] as Tab[]).includes(activeTab) && (() => {
-          const sortedCards = [...filteredCompletedCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.completedAt).getTime()
-            const db = new Date(b.completedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredCompletedCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.completedAt }, { title: b.title, date: b.completedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">
@@ -300,12 +307,8 @@ export function ReviewerDashboardClient({
 
         {/* Task Pool tab */}
         {activeTab === 'task-pool' && (() => {
-          const sortedCards = [...filteredTaskCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.submittedAt).getTime()
-            const db = new Date(b.submittedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredTaskCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.submittedAt }, { title: b.title, date: b.submittedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">
@@ -338,7 +341,7 @@ export function ReviewerDashboardClient({
                         setAcceptConfirm({ id: card.id, publicReview: card.publicReview ?? false })
                       }}
                       onDecline={async (id, declineNote) => {
-                        if (!(await decline(id, declineNote))) return
+                        if (!(await decline(id, declineNote))) return false
                         router.refresh()
                         setConfirmModal('declined')
                       }}

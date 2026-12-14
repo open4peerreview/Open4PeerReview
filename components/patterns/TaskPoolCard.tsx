@@ -29,7 +29,8 @@ export interface TaskPoolCardProps {
   /** True while Accept or Decline is running: both buttons are disabled. */
   pending?: boolean
   onAccept?: (id: string) => void
-  onDecline?: (id: string, declineNote: string) => void
+  /** May resolve to false when declining failed: the form then opens again with the reason kept. */
+  onDecline?: (id: string, declineNote: string) => void | Promise<boolean | void>
 }
 
 function pageLabel(p: AssignedPage) {
@@ -237,8 +238,9 @@ export function TaskPoolCard({
                   const finalNote = declineReason === 'other'
                     ? (declineNote.trim() || 'Other')
                     : (selected?.label ?? declineReason)
-                  onDecline?.(id, finalNote)
+                  const answered = onDecline?.(id, finalNote)
                   setDeclineMode(false)
+                  void answered?.then(ok => { if (ok === false) setDeclineMode(true) })
                 }}
                 loading={pending}
                 disabled={pending || !declineReason || (declineReason === 'other' && !declineNote.trim())}

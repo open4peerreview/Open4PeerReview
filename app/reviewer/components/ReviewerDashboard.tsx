@@ -109,6 +109,7 @@ function cardsFromContract(assignments: MyAssignment[], documents: Doc[], userId
         totalCount: p.totalCount,
         reviewId: a.reviewId,
         status: a.state,
+        started: a.state === 'in_progress' || a.state === 'returned',
         pages: a.pages,
         dueAt: a.dueAt,
         returnNote: a.returnNote,
@@ -292,12 +293,14 @@ export async function ReviewerDashboard({ userId, displayName }: Props) {
 
   // Book details and progress, when the review service knows the books (sample books have no rows).
   let documents: Doc[] = []
+  let detailsFailed = false
   try {
     documents = await getAllDocumentsWithRubrics(supabase)
-  } catch {
-    documents = []
+  } catch (error) {
+    console.error('Could not load book details for the reviewer dashboard', error)
+    detailsFailed = true
   }
 
   const cards = cardsFromContract(mine.data, documents, userId)
-  return <ReviewerDashboardClient displayName={displayName} source="contract" notices={mine.notices} {...cards} />
+  return <ReviewerDashboardClient displayName={displayName} source="contract" notices={mine.notices} detailsFailed={detailsFailed && mine.data.length > 0} {...cards} />
 }

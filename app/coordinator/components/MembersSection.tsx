@@ -130,7 +130,7 @@ export async function MembersSection({ sections = ['members', 'domains'] }: { se
 
       {sections.includes('domains') && <>
       <h2 className={`${sections.includes('members') ? 'mt-10' : ''} font-heading text-title-lg text-text-primary`}>Submitted domains</h2>
-      <p className="mt-1 mb-4 text-body-sm text-text-secondary">Every site your members have submitted OER from.</p>
+      <p className="mt-1 mb-4 text-body-sm text-text-secondary">Every site members of {institution} have submitted OER from.</p>
       {domains.length === 0 ? (
         <div className="rounded-xl border-2 border-dashed border-slate-200 py-10 text-center">
           <p className="text-sm text-slate-500">No OER URLs submitted yet.</p>

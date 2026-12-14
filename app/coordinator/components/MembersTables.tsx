@@ -63,8 +63,15 @@ export function MembersTables({ institution, reviewers: initialReviewers, rubric
     setSaving(s => ({ ...s, [key]: true }))
     setCellErrors(e => ({ ...e, [key]: undefined }))
     setError(null)
-    const result = await recordTraining({ reviewerId: reviewer.person.id, training, completedOn })
-    setSaving(s => ({ ...s, [key]: false }))
+    let result: Awaited<ReturnType<typeof recordTraining>>
+    try {
+      result = await recordTraining({ reviewerId: reviewer.person.id, training, completedOn })
+    } catch {
+      setCellErrors(e => ({ ...e, [key]: 'This may not have been saved. Reload to check.' }))
+      return
+    } finally {
+      setSaving(s => ({ ...s, [key]: false }))
+    }
     if (result.ok) {
       // The contract returns that reviewer with every training; the other lists refresh.
       setReviewers(list => list.map(r => (r.person.id === result.data.person.id ? result.data : r)))

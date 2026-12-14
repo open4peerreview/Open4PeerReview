@@ -47,7 +47,6 @@ import {
 // delete, so the existing action is used.
 import { deleteDraft } from '../actions'
 
-
 // The literal `id: '…'` entries are checked against the contract's TABS
 // (tests/coordinator/contract-doc.test.ts).
 const TAB_ITEMS: { id: Tab; label: string }[] = [

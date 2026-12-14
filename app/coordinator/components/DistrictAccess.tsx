@@ -44,7 +44,7 @@ export function DistrictAccess({ overview: initial, meId }: DistrictAccessProps)
   const [formError, setFormError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState<'grant' | string | null>(null)
   const [removing, setRemoving] = useState<Row | null>(null)
-  const [answer, setAnswer] = useState<{ success?: string; error?: string; notices: Notice[] } | null>(null)
+  const [answer, setAnswer] = useState<{ success?: string; error?: string; unsure?: boolean; notices: Notice[] } | null>(null)
 
   if (!overview.ok) {
     return <Banner tone="error" title="Access could not be loaded">{overview.error.message}</Banner>
@@ -94,7 +94,7 @@ export function DistrictAccess({ overview: initial, meId }: DistrictAccessProps)
     const result = await run(() => revokeAccess(grant.grantId))
     setAnswer(result.ok
       ? { success: `${grant.person.name} can no longer manage ${placeOf(college)}.`, notices: result.notices }
-      : { error: result.error.message, notices: [] })
+      : { error: result.error.message, unsure: result.error === LOST, notices: [] })
   }
 
   const fieldError = (field: string) => (formError?.field === field ? formError.message : undefined)
@@ -135,7 +135,7 @@ export function DistrictAccess({ overview: initial, meId }: DistrictAccessProps)
       <section aria-labelledby="who-has-access">
         <h2 id="who-has-access" className="mb-4 font-heading text-title-lg text-text-primary">Who has access</h2>
         {answer?.success && <Banner tone="success" className="mb-4" onDismiss={() => setAnswer(null)}>{answer.success}</Banner>}
-        {answer?.error && <Banner tone="error" className="mb-4" title="Access was not removed" onDismiss={() => setAnswer(null)}>{answer.error}</Banner>}
+        {answer?.error && <Banner tone="error" className="mb-4" title={answer.unsure ? 'Access may not have been removed' : 'Access was not removed'} onDismiss={() => setAnswer(null)}>{answer.error}</Banner>}
         {answer?.notices.map(n => <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>)}
         <DataTable
           caption={`People with access in ${district.name}`}

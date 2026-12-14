@@ -339,52 +339,25 @@ export async function declineDocument(documentId: string, note: string) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  // Record the decline to hide this doc from the reviewer's pool
+  // The database does the rest in the same transaction (trg_apply_reviewer_decline):
+  // it stamps the assignment, removes review rows that were never started, and
+  // returns the document to the coordinator once nobody is assigned.
   const { error: declineError } = await supabase
     .from('review_declines')
     .upsert({ document_id: documentId, reviewer_id: user.id, note }, { onConflict: 'document_id,reviewer_id' })
   if (declineError) throw declineError
 
-  // If coordinator-assigned (one row per rubric): stamp the open ones with the decline note
-  const { data: assignments } = await supabase
+  // Never report a decline the assignment does not show.
+  const { data: stillActive, error: checkError } = await supabase
     .from('document_assignments')
     .select('id')
     .eq('document_id', documentId)
     .eq('reviewer_id', user.id)
-
-  if (assignments && assignments.length > 0) {
-    await supabase
-      .from('document_assignments')
-      .update({ decline_note: note, declined_at: new Date().toISOString() })
-      .in('id', assignments.map(a => a.id))
-      .is('declined_at', null)
-      .is('removed_at', null)
-      .is('cancelled_at', null)
-
-    // Delete the pre-created assigned review row so it doesn't linger
-    await supabase
-      .from('reviews')
-      .delete()
-      .eq('document_id', documentId)
-      .eq('reviewer_id', user.id)
-      .eq('status', 'assigned')
-
-    // If all assigned reviewers have now declined, return the doc to pending release
-    const { count } = await supabase
-      .from('document_assignments')
-      .select('id', { count: 'exact', head: true })
-      .eq('document_id', documentId)
-      .is('declined_at', null)
-      .is('removed_at', null)
-      .is('cancelled_at', null)
-
-    if (count === 0) {
-      await supabase
-        .from('documents')
-        .update({ coordinator_released_at: null })
-        .eq('id', documentId)
-    }
-  }
+    .is('declined_at', null)
+    .is('removed_at', null)
+    .is('cancelled_at', null)
+  if (checkError) throw checkError
+  if (stillActive.length > 0) throw new Error('The decline was not saved')
 
   revalidatePath('/reviewer')
   revalidatePath('/coordinator')

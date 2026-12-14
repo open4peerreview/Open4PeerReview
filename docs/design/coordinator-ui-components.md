@@ -55,16 +55,25 @@ payment text), tested in `tests/coordinator-ui/`.
 Reused as they are: `StatusBadge` (rubric status), `Button`, `Input`, `Select`, `Checkbox`, `Radio`,
 `Modal`, `DropdownMenu`, `EmptyState`, `TabBar`, `StatCard`, `DraftCard`, `ResourceLink`.
 
-## Not built yet
+## The five states
 
-- **Small dialogs**: change due date (a date popover), return a review (needs a note), decline
-  (reviewer side, needs a note), close cycle with open work (shows `openWork` counts). These need a
-  `NoteDialog` / `DatePopover`; `ConfirmationDialog` has no input field.
-- **Reassign**: reuse `AssignReviewerDialog` with pages and due date locked.
-- **Wiring**: none of these are in `CoordinatorDashboard` yet. That happens part by part (#39–#42),
-  with the optional props on `CoordinatorReviewCard` described in `docs/coordinator/frontend-instructions.md`.
-- **Reviewer cards (Part 7)** and **the review screening page (Part 5)**: they can use
-  `AssignmentStateBadge` and `Banner`; no new components found yet.
+One look for each state, on every coordinator page and dialog:
+
+| State | Use | Wording |
+|---|---|---|
+| Empty | `EmptyState`, or `DataTable`'s `empty` inside a table | What is missing, then what will appear here. Never a label turned into a sentence |
+| Error | `Banner tone="error"`; a field's own `error` when the API names the field | The API's message as it comes. If the answer was lost, say it may not have been saved |
+| Notice | `Banner tone="warning"` beside the success message | The API's message as it comes |
+| Waiting | `loading` on the button pressed; a skeleton for a list; the old page dimmed and `inert` while another college loads | No text needed, or one word ("Searching…", "Opening…") |
+| Closed book | `BookActionBar`'s neutral `Banner`, and no actions | When it was closed |
+
+Tables use `DataTable`. Colors, type and radius come from the tokens in `app/globals.css`.
+
+## Still open
+
+- **Visual direction and copy** are not agreed yet; that is a team decision (#47).
+- **Old components**: `LegacyCoordinatorDashboard` and the components only it uses keep their old look.
+  It shows only until the real backend answers the contract.
 
 ## Questions for the contract (#38)
 

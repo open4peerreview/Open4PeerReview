@@ -1,41 +1,12 @@
 // Invented sample data. No real people, colleges or resources.
-import type { AssignmentState, Compensation, CycleEvent, Id, IsoDateTime, IsoDay, License, Page, Progress, ReviewerCandidate } from '../types'
-
-export interface MockUser {
-  id: Id; name: string; email: string; institutionId: Id | null; roles: string[]
-  reviewerType: ReviewerCandidate['reviewerType']; discipline: string | null; expertise: string[]; specializations: Id[]
-}
-export interface MockDoc {
-  id: Id; title: string; platform: string; fileType: 'pdf' | 'html'; authors: string; subjectMatter: string; disclosure: string | null
-  sourceUrl: string | null; license: License; pages: Page[]; rubricIds: Id[]; publicReview: boolean; published: boolean
-  authorId: Id; authorEmail: string | null; submittedById: Id; managingId: Id
-  submittedAt: IsoDateTime; acceptedAt: IsoDateTime | null; closedAt: IsoDateTime | null
-}
-export interface MockAssignment {
-  id: Id; docId: Id; rubricId: Id; pages: string[] | null; dueAt: IsoDay | null
-  reviewer: { userId: Id | null; name: string; email: string; institutionId: Id | null }
-  creditId: Id | null; compensation: Compensation | null; state: AssignmentState
-  assignedAt: IsoDateTime; acceptedAt: IsoDateTime | null; startedAt: IsoDateTime | null
-  submittedAt: IsoDateTime | null; releasedAt: IsoDateTime | null; endedAt: IsoDateTime | null
-  declineNote: string | null; returnCount: number; returnNote: string | null; reviewId: Id; progress: Progress | null
-}
-export interface MockGrant { id: Id; userId: Id; institutionId: Id | null; districtId: Id | null; grantedAt: IsoDateTime; grantedById: Id | null; revokedAt: IsoDateTime | null }
-export interface MockTraining { reviewerId: Id; rubricId: Id | null; completedOn: IsoDay }
-export interface MockAsk { docId: Id; rubricId: Id; pages: string[] | null; dueAt: IsoDay | null; askedAt: IsoDateTime }
-export interface MockDb {
-  districts: { id: Id; name: string }[]
-  institutions: { id: Id; name: string; districtId: Id | null }[]
-  rubrics: { id: Id; title: string; criteria: number }[]
-  users: MockUser[]; docs: MockDoc[]; assignments: MockAssignment[]; grants: MockGrant[]
-  drafts: { id: Id; ownerId: Id; title: string; platform: string; rubricIds: Id[]; savedAt: IsoDateTime }[]
-  training: MockTraining[]; asks: MockAsk[]; events: (CycleEvent & { docId: Id })[]
-}
+import type { AssignmentState, Compensation, Id, IsoDateTime, IsoDay, Page, Progress } from '../types'
+import type { ModelAssignment, ModelData, ModelDoc, ModelGrant, ModelUser } from '../model'
 
 export const MOCK_NOW = '2026-12-01T15:00:00.000Z'
 const day = (n: number): IsoDateTime => new Date(Date.parse(MOCK_NOW) + n * 86_400_000).toISOString()
 const date = (n: number): IsoDay => day(n).slice(0, 10)
 
-const user = (id: Id, name: string, institutionId: Id | null, roles: string[], more: Partial<MockUser> = {}): MockUser => ({
+const user = (id: Id, name: string, institutionId: Id | null, roles: string[], more: Partial<ModelUser> = {}): ModelUser => ({
   id, name, email: `${id}@example.test`, institutionId, roles,
   reviewerType: roles.includes('reviewer') ? 'academic_peer' : null, discipline: null, expertise: [], specializations: [], ...more,
 })
@@ -44,7 +15,7 @@ const progress = (rated: number, total: number, spread: [number, number, number]
   ratingSpread: { doesNotMeet: spread[0], exemplifies: spread[1], exceeds: spread[2] }, lastActivityAt: day(last),
 })
 
-export function createFixtures(): MockDb {
+export function createFixtures(): ModelData {
   const users = [
     user('dana', 'Dana Reed', 'office', ['coordinator']),
     user('jordan', 'Jordan Lee', 'college-a', ['coordinator']),
@@ -59,13 +30,13 @@ export function createFixtures(): MockDb {
     user('nora', 'Nora Bell', 'college-a', ['reviewer']),
   ]
   const chapters: Page[] = [1, 2, 3].map((n) => ({ url: `https://example.test/bio/${n}`, title: null }))
-  const doc = (id: Id, title: string, managingId: Id, rubricIds: Id[], more: Partial<MockDoc> = {}): MockDoc => ({
+  const doc = (id: Id, title: string, managingId: Id, rubricIds: Id[], more: Partial<ModelDoc> = {}): ModelDoc => ({
     id, title, platform: 'OpenStax', fileType: 'html', authors: 'Dr. Patel', subjectMatter: 'biology', disclosure: null,
     sourceUrl: `https://example.test/${id}`, license: 'cc_by', pages: [], rubricIds, publicReview: false, published: false,
     authorId: 'patel', authorEmail: null, submittedById: 'patel', managingId,
     submittedAt: day(-40), acceptedAt: day(-39), closedAt: null, ...more,
   })
-  const assign = (id: Id, docId: Id, rubricId: Id, userId: Id, state: AssignmentState, more: Partial<MockAssignment> = {}): MockAssignment => {
+  const assign = (id: Id, docId: Id, rubricId: Id, userId: Id, state: AssignmentState, more: Partial<ModelAssignment> = {}): ModelAssignment => {
     const u = users.find((x) => x.id === userId)!
     const accepted = !['awaiting_acceptance', 'declined'].includes(state)
     const started = accepted && state !== 'not_started'
@@ -81,7 +52,7 @@ export function createFixtures(): MockDb {
       progress: accepted ? (started ? progress(4, 8, [1, 2, 1], -1) : progress(0, 8, [0, 0, 0], -1)) : null, ...more,
     }
   }
-  const grant = (id: Id, userId: Id, institutionId: Id | null, districtId: Id | null = null): MockGrant =>
+  const grant = (id: Id, userId: Id, institutionId: Id | null, districtId: Id | null = null): ModelGrant =>
     ({ id, userId, institutionId, districtId, grantedAt: day(-60), grantedById: null, revokedAt: null })
   const paidByHome: Compensation = { paidBy: 'home_institution', homeApproval: { confirmedAt: day(-12), confirmedByName: 'Jordan Lee' } }
   const unpaid: Compensation = { paidBy: 'unpaid', homeApproval: null }

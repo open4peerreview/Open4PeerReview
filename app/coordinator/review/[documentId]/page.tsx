@@ -6,7 +6,7 @@ import { getCoordinatorApi } from '@/lib/coordinator'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { CoordinatorDecisionClient } from './CoordinatorDecisionClient'
 import { CoordinatorReviewScreen, type ReviewContent } from './CoordinatorReviewScreen'
-import { findReview } from './reviewAccess'
+import { findReview, readableReviewId } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book and the reviewer come from getCoordinatorApi(), called here on the
@@ -26,7 +26,7 @@ function first(value: string | string[] | undefined) {
 type Supabase = Awaited<ReturnType<typeof createClient>>
 
 /** That one review, with the document, or null when the review service has nothing for it. */
-async function loadContent(supabase: Supabase, documentId: string, reviewId: string | null): Promise<ReviewContent | null> {
+async function loadContent(supabase: Supabase, documentId: string, reviewId: string): Promise<ReviewContent | null> {
   try {
     const data = await getDocumentFeedback(supabase, documentId)
     if (!data.isCoordinator) return null
@@ -107,6 +107,7 @@ export default async function CoordinatorReviewPage({
   const reviewId = first(query.review) ?? null
   const assignmentId = first(query.assignment) ?? null
   const found = dashboard.ok ? findReview(dashboard.data.books, documentId, reviewId, assignmentId) : null
+  const readable = found ? readableReviewId(found.assignment) : null
   return (
     <CoordinatorReviewScreen
       dashboard={dashboard}
@@ -116,7 +117,7 @@ export default async function CoordinatorReviewPage({
       tab={first(query.tab) ?? null}
       college={college}
       dashboardPath="/coordinator"
-      content={found ? await loadContent(supabase, documentId, found.assignment.reviewId) : null}
+      content={readable ? await loadContent(supabase, documentId, readable) : null}
     />
   )
 }

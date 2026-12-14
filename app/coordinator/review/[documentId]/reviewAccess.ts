@@ -18,3 +18,12 @@ export function findReview(books: Book[], documentId: string, reviewId: string |
     || (reviewId !== null && all.find(f => f.assignment.reviewId === reviewId))
     || null
 }
+
+/**
+ * The review whose ratings and comments may be read: only while it is submitted
+ * or released. A draft, or a returned review being edited again, is never shown,
+ * whatever the review service would answer.
+ */
+export function readableReviewId(a: Assignment): string | null {
+  return a.state === 'submitted' || a.state === 'released' ? a.reviewId : null
+}

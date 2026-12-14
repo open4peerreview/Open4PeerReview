@@ -5,7 +5,9 @@ import { getDocumentFeedback, getSignedUrl } from '@/lib/supabase/queries'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { CoordinatorDecisionClient } from './CoordinatorDecisionClient'
-import { CoordinatorReviewScreen, type ReviewContent } from './CoordinatorReviewScreen'
+import { CoordinatorReviewScreen } from './CoordinatorReviewScreen'
+import { loadReviewContent } from './loadReviewContent'
+import { findReview, readableReviewId } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book and the reviewer come from getCoordinatorApi(), called here on the
@@ -23,24 +25,6 @@ function first(value: string | string[] | undefined) {
 }
 
 type Supabase = Awaited<ReturnType<typeof createClient>>
-
-/** That one review, with the document, or null when the review service has nothing for it. */
-async function loadContent(supabase: Supabase, documentId: string, reviewId: string | null): Promise<ReviewContent | null> {
-  try {
-    const data = await getDocumentFeedback(supabase, documentId)
-    if (!data.isCoordinator) return null
-    const isHtml = data.document.file_type === 'html'
-    const pdfUrl = isHtml || !data.document.storage_path ? null : await getSignedUrl(supabase, data.document.storage_path)
-    return {
-      document: data.document,
-      reviews: data.reviews.filter(r => r.id === reviewId),
-      allRubrics: data.allRubrics,
-      pdfUrl,
-    }
-  } catch {
-    return null
-  }
-}
 
 /** The page before the contract: the first submitted review, decided through actions.ts. */
 async function LegacyCoordinatorReviewPage({ supabase, documentId }: { supabase: Supabase; documentId: string }) {
@@ -104,16 +88,21 @@ export default async function CoordinatorReviewPage({
   }
 
   const reviewId = first(query.review) ?? null
+  const assignmentId = first(query.assignment) ?? null
+  const found = dashboard.ok ? findReview(dashboard.data.books, documentId, reviewId, assignmentId) : null
+  const readable = found ? readableReviewId(found.assignment) : null
+  const content = readable ? await loadReviewContent(supabase, documentId, readable) : null
   return (
     <CoordinatorReviewScreen
       dashboard={dashboard}
       documentId={documentId}
       reviewId={reviewId}
-      assignmentId={first(query.assignment) ?? null}
+      assignmentId={assignmentId}
       tab={first(query.tab) ?? null}
       college={college}
       dashboardPath="/coordinator"
-      content={await loadContent(supabase, documentId, reviewId)}
+      content={content}
+      contentStatus={!readable ? 'withheld' : content ? 'ready' : 'failed'}
     />
   )
 }

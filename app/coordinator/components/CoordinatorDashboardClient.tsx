@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import type {
-  ApiError, AssignInput, Assignment, Book, BookRubric, ContactLog, CycleEvent, Dashboard, Draft, IsoDay, Notice, Result,
+  ApiError, AssignInput, Assignment, Book, BookRubric, ContactLog, CycleEvent, Dashboard, DistrictOverview, Draft, Institution, IsoDay, Notice, Result,
   ReviewerCandidate, SubmissionChanges, Tab,
 } from '@/lib/coordinator/types'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
@@ -31,6 +31,10 @@ import { EmailDraftDialog } from './EmailDraftDialog'
 import { DueDateDialog } from './DueDateDialog'
 import { CloseCycleDialog } from './CloseCycleDialog'
 import { AuthorEmailDialog } from './AuthorEmailDialog'
+import { CollegeSwitcher } from './CollegeSwitcher'
+import { DistrictAccess } from './DistrictAccess'
+import { DistrictColleges } from './DistrictColleges'
+import { isDistrictView, viewFor, type DashboardView } from './dashboardView'
 import type { AssignmentAction } from './AssignmentRow'
 import { authorReminderDraft, availabilityDraft, checkInDraft, reminderDraft, type EmailDraft } from './emailDrafts'
 import { pageLabel } from './coordinatorFormat'
@@ -43,7 +47,6 @@ import {
 // delete, so the existing action is used.
 import { deleteDraft } from '../actions'
 
-type SidebarItem = 'review-management' | 'members'
 
 // The literal `id: '…'` entries are checked against the contract's TABS
 // (tests/coordinator/contract-doc.test.ts).
@@ -113,6 +116,8 @@ interface CoordinatorDashboardClientProps {
   initialTab: Tab
   initialBookId: string | null
   initialHistory: Result<CycleEvent[]> | null
+  /** Part 9: every college of the district, for a district account. null for everyone else. */
+  overview: Result<DistrictOverview> | null
   membersTable?: ReactNode
 }
 
@@ -147,6 +152,13 @@ function syncUrl(tab: Tab, bookId: string | null) {
   window.history.replaceState(null, '', url)
 }
 
+/** Opens another page of the dashboard through `?view=`, without a request (see syncUrl). */
+function syncView(view: DashboardView) {
+  const url = new URL(window.location.href)
+  url.searchParams.set('view', view)
+  window.history.replaceState(null, '', url)
+}
+
 /**
  * ST-11: the screening page for one review, under this dashboard's own path
  * (/coordinator or the dev preview), with the tab to come back to.
@@ -159,6 +171,11 @@ function reviewHref(book: Book, a: Assignment, reviewId: string, tab: Tab) {
   const college = here.searchParams.get('college')
   if (college) params.set('college', college)
   return `${here.pathname.replace(/\/$/, '')}/review/${book.id}?${params}`
+}
+
+/** The dashboard of one college, keeping the path (/coordinator or the dev preview). */
+function collegeHref(path: string, college: Institution, view: DashboardView) {
+  return `${path}?${new URLSearchParams({ college: college.id, view })}`
 }
 
 function matches(book: Book, query: string) {
@@ -205,11 +222,17 @@ export function CoordinatorDashboardClient({
   initialTab,
   initialBookId,
   initialHistory,
+  overview,
   membersTable,
 }: CoordinatorDashboardClientProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
-  const [activeSidebarItem, setActiveSidebarItem] = useState<SidebarItem>('review-management')
+  // Read from the URL only, so links, the Back button and a reload always agree with it.
+  const params = useSearchParams()
+  const view = viewFor(dashboard?.access ?? 'coordinator', {
+    view: params.get('view'), college: params.get('college'), tab: params.get('tab'), book: params.get('book'),
+  })
   const [search, setSearch] = useState('')
   const [needsMe, setNeedsMe] = useState(false)
   const [openBookId, setOpenBookId] = useState<string | null>(initialBookId)
@@ -522,14 +545,25 @@ export function CoordinatorDashboardClient({
   const sidebar = (
     <DashboardSidebar
       title="Coordinator Workspace"
-      activeItem={activeSidebarItem}
-      ctaLabel={dashboard ? 'Submit a book' : undefined}
+      activeItem={view}
+      top={dashboard && dashboard.switchableInstitutions.length > 1 && (
+        <CollegeSwitcher
+          current={dashboard.institution}
+          options={dashboard.switchableInstitutions}
+          accessLabel={dashboard.access === 'district' ? 'District' : 'Coordinator'}
+          onSwitch={college => router.push(collegeHref(pathname, college, view === 'members' ? 'members' : 'books'))}
+        />
+      )}
+      // Not on the district pages, where it would not be clear which college gets the book.
+      ctaLabel={dashboard && !isDistrictView(view) ? 'Submit a book' : undefined}
       onCtaClick={() => setSubmitting({ draftId: null })}
       items={[
-        { id: 'review-management', label: 'Review Management' },
+        ...(overview ? [{ id: 'all', label: 'All colleges' }] : []),
+        { id: 'books', label: 'Review Management' },
         { id: 'members', label: 'Members' },
+        ...(overview ? [{ id: 'access', label: 'Access' }] : []),
       ]}
-      onNavigate={id => setActiveSidebarItem(id as SidebarItem)}
+      onNavigate={id => syncView(id as DashboardView)}
     />
   )
 
@@ -583,10 +617,24 @@ export function CoordinatorDashboardClient({
   }
 
   return (
-    <DashboardShell sidebar={sidebar} rightPanel={rightPanel}>
+    <DashboardShell sidebar={sidebar} rightPanel={isDistrictView(view) ? undefined : rightPanel}>
       <div className="px-8 py-8">
 
-        {activeSidebarItem === 'review-management' && (
+        {view === 'all' && overview && (
+          <>
+            {header('All colleges', overview.ok ? `What is happening at every college of ${overview.data.district.name}. Open one to work in it.` : 'Every college of your district.')}
+            <DistrictColleges overview={overview} collegeHref={college => collegeHref(pathname, college, 'books')} />
+          </>
+        )}
+
+        {view === 'access' && overview && dashboard && (
+          <>
+            {header('Access', 'Who can manage reviews, and at which college.')}
+            <DistrictAccess overview={overview} meId={dashboard.me.id} />
+          </>
+        )}
+
+        {view === 'books' && (
           <>
             {header(
               'Review Management',
@@ -725,7 +773,7 @@ export function CoordinatorDashboardClient({
           </>
         )}
 
-        {activeSidebarItem === 'members' && (
+        {view === 'members' && (
           <>
             {header('Members', dashboard
               ? `${dashboard.institution.name}’s reviewers, their training, and the work they do for other colleges.`

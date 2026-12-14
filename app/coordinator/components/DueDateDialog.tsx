@@ -57,7 +57,7 @@ export function DueDateDialog({ open, onClose, assignment: a, bookTitle, onSave 
               <h2 className="mt-1 font-heading text-heading-sm text-text-primary leading-snug">{a.reviewer.name}</h2>
               <p className="mt-0.5 truncate text-body-sm text-text-secondary">{bookTitle}</p>
             </div>
-            <Button variant="icon" onClick={onClose} disabled={saving} aria-label="Close">
+            <Button type="button" variant="icon" onClick={onClose} disabled={saving} aria-label="Close">
               <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="h-4 w-4"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
             </Button>
           </header>

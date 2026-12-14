@@ -6,7 +6,8 @@ import type { CoordinatorReviewCardProps } from '../../app/coordinator/component
 import type { DraftCardProps } from '../../components/patterns/DraftCard'
 import { getCoordinatorApi } from '../../lib/coordinator'
 import { createMockApi } from '../../lib/coordinator/mock'
-import { createFixtures, type MockDb } from '../../lib/coordinator/mock/fixtures'
+import { createFixtures } from '../../lib/coordinator/mock/fixtures'
+import type { ModelData } from '../../lib/coordinator/model'
 import { ASSIGNMENT_STATES, ATTENTION_REASONS, ERROR_CODES, RUBRIC_STATUSES, TABS, type Book, type Draft } from '../../lib/coordinator/types'
 
 const root = path.resolve(__dirname, '../..')
@@ -67,7 +68,7 @@ describe('fits the existing system', () => {
 })
 
 describe('sample data', () => {
-  const db: MockDb = createFixtures()
+  const db: ModelData = createFixtures()
   it('has valid references and no real email domain', () => {
     const ids = (a: { id: string }[]) => new Set(a.map((x) => x.id))
     for (const list of [db.docs, db.assignments, db.users, db.grants, db.institutions, db.rubrics]) expect(ids(list).size).toBe(list.length)

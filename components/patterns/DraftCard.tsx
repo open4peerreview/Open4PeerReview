@@ -26,7 +26,9 @@ export function DraftCard({
   onDelete,
   deleteDisabled,
 }: DraftCardProps) {
-  const savedDate = new Date(savedAt).toLocaleDateString(undefined, {
+  // Fixed locale, like CoordinatorReviewCard: the browser's locale would differ
+  // from the server's and break hydration when the card is server-rendered.
+  const savedDate = new Date(savedAt).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',

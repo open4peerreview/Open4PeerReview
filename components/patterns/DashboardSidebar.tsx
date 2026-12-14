@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/Button'
 
 function cx(...parts: (string | false | null | undefined)[]) {
@@ -18,6 +19,8 @@ interface DashboardSidebarProps {
   onNavigate: (id: string) => void
   ctaLabel?: string
   onCtaClick?: () => void
+  /** Above everything else, e.g. which college is shown. */
+  top?: ReactNode
 }
 
 export function DashboardSidebar({
@@ -27,9 +30,12 @@ export function DashboardSidebar({
   onNavigate,
   ctaLabel,
   onCtaClick,
+  top,
 }: DashboardSidebarProps) {
   return (
     <div className="flex flex-col h-full p-4">
+
+      {top && <div className="mb-4">{top}</div>}
 
       {ctaLabel && (
         <Button variant="primary" size="md" fullWidth onClick={onCtaClick} className="mb-6">

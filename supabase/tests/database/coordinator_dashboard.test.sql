@@ -101,8 +101,11 @@ insert into public.document_assignments (id, document_id, reviewer_id, assigned_
   ('91000000-0000-0000-0000-000000000007', 'a1000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000017', 'b1000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', null, '2026-12-01 08:00+00', '2026-11-30 10:06+00');
 
 -- Rae Four declined through the old screen, which only wrote review_declines.
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at) values
   ('a1000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000014', 'Too busy', '2026-12-01 07:00+00');
+set local session_replication_role = origin;
 
 -- Reviews. Draft text is marked SECRET so a leak would show.
 insert into public.reviews (id, document_id, rubric_id, reviewer_id, status, coordinator_approval, coordinator_note, coordinator_decided_at, notes, overall_comment) values

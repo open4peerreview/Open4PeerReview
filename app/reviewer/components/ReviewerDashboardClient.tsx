@@ -106,7 +106,7 @@ export function ReviewerDashboardClient({
   // ── My Reviews ──────────────────────────────────────────────────────────────
 
   const getCardStatus = (card: typeof activeCards[number]) =>
-    card.rubrics.some(r => r.ratedCount > 0 || r.status === 'in_progress' || r.status === 'returned') ? 'in-progress' : 'not-started'
+    card.rubrics.some(r => r.ratedCount > 0 || r.started) ? 'in-progress' : 'not-started'
 
   const baseActiveCards =
     activeTab === 'active-public'  ? activeCards.filter(c => c.publicReview === true) :

@@ -25,6 +25,11 @@ export interface RubricProgress {
   pages?: { url: string; title: string | null }[] | null
   /** A calendar day; null = no due date; undefined = not known. */
   dueAt?: string | null
+  /**
+   * The coordinator's contract says the work was started or sent back. `status` cannot
+   * tell: without the contract a review is `in_progress` from the moment it is accepted.
+   */
+  started?: boolean
   /** The coordinator's note when the review was sent back. */
   returnNote?: string | null
   /** False once the review is submitted, released, or the work ended: the console can no longer save. */
@@ -110,7 +115,7 @@ export function ReviewerCard({
   const activeStarted = activeRubric ? pct(activeRubric) > 0 || activeRubric.status === 'in_progress' : false
   // Badge matches the filter pill: in-progress only once at least one criterion is rated across any rubric,
   // or the coordinator's assignment says the work was started or sent back.
-  const anyRated = rubrics.some(r => pct(r) > 0 || r.status === 'in_progress' || r.status === 'returned')
+  const anyRated = rubrics.some(r => pct(r) > 0 || r.started)
   const cardStatus: 'not-started' | 'in-progress' =
     (anyRated || hasGeneralComment) ? 'in-progress' : 'not-started'
 

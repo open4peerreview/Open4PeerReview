@@ -109,6 +109,7 @@ function cardsFromContract(assignments: MyAssignment[], documents: Doc[], userId
         totalCount: p.totalCount,
         reviewId: a.reviewId,
         status: a.state,
+        started: a.state === 'in_progress' || a.state === 'returned',
         pages: a.pages,
         dueAt: a.dueAt,
         returnNote: a.returnNote,

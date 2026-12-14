@@ -82,9 +82,12 @@ update public.document_assignments set due_at = '2099-05-05' where id = '9d00000
 -- Two had no college when assigned.
 update public.document_assignments set credit_institution_id = null where id = '9d000000-0000-0000-0000-000000000012';
 
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at) values
   ('ad000000-0000-0000-0000-000000000003', 'bd000000-0000-0000-0000-000000000015', 'Busy', '2026-12-03 08:00+00'),
   ('ad000000-0000-0000-0000-000000000003', 'bd000000-0000-0000-0000-000000000016', 'Busy', '2026-12-03 08:00+00');
+set local session_replication_role = origin;
 
 insert into public.reviews (id, document_id, rubric_id, reviewer_id, status, notes, submitted_at) values
   -- The old assign makes these ahead of time.
@@ -324,8 +327,11 @@ reset role;
 insert into public.reviews (document_id, rubric_id, reviewer_id, status, notes, created_at) values
   ('ad000000-0000-0000-0000-000000000008', 'a0000001-0000-0000-0000-000000000001', 'bd000000-0000-0000-0000-000000000015', 'in_progress', 'Half done', '2026-12-02 08:00+00'),
   ('ad000000-0000-0000-0000-000000000008', 'a0000003-0000-0000-0000-000000000003', 'bd000000-0000-0000-0000-000000000015', 'in_progress', 'New', '2026-12-04 08:00+00');
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at) values
   ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015', 'Busy', '2026-12-03 08:00+00');
+set local session_replication_role = origin;
 select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000015'),
   'Accessibility=declined, Copyright Review=in_progress', 'unassigned: a decline does not end work begun after it');
 set local role authenticated;
@@ -341,8 +347,11 @@ insert into public.document_assignments (document_id, reviewer_id, assigned_by, 
 insert into public.reviews (document_id, rubric_id, reviewer_id, status, created_at)
 select 'ad000000-0000-0000-0000-000000000008', r.id, 'bd000000-0000-0000-0000-000000000016', 'in_progress', '2026-12-02 09:00+00'
   from public.rubrics r where r.id in ('a0000001-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002');
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at) values
   ('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016', 'Busy', '2026-12-03 08:00+00');
+set local session_replication_role = origin;
 select is(pg_temp.states('ad000000-0000-0000-0000-000000000008', 'bd000000-0000-0000-0000-000000000016'),
   'Accessibility=declined', 'unassigned: an empty review is not declined work');
 set local role authenticated;

@@ -134,7 +134,6 @@ export function reminderDraft({ origin }: DraftContext, book: Book, rubric: Book
   }
 }
 
-/** The mailto: link for a draft: recipients in BCC so they do not see each other. */
 /** ST-1: nudge an author who has not joined yet to sign up with the email the book was submitted for. */
 export function authorReminderDraft({ origin }: DraftContext, book: Book, institutionName: string): EmailDraft {
   const rubrics = book.rubrics.map(r => r.rubricTitle).join(', ')
@@ -157,6 +156,7 @@ export function authorReminderDraft({ origin }: DraftContext, book: Book, instit
   }
 }
 
+/** The mailto: link for a draft: recipients in BCC so they do not see each other. */
 export function mailtoHref(draft: EmailDraft) {
   const params = new URLSearchParams({
     bcc: draft.to.map(t => t.email).join(','),

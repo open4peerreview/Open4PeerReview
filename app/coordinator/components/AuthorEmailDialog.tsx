@@ -65,7 +65,8 @@ export function AuthorEmailDialog({ open, onClose, book, onSave }: AuthorEmailDi
               label="Author email"
               type="email"
               value={email}
-              onChange={e => setEmail(e.target.value)}
+              // A new address answers the old error, so stop showing it until the next save.
+              onChange={e => { setEmail(e.target.value); setError(null) }}
               error={fieldError}
               disabled={saving}
               autoFocus

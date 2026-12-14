@@ -22,6 +22,16 @@
 
 set local lock_timeout = '5s';
 
+-- The last part replaces a function from that file. Run later, that file would
+-- put the old function back.
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgname = 'trg_apply_reviewer_decline') then
+    raise exception 'Run 20261214090000_record_reviewer_declines.sql first.';
+  end if;
+end;
+$$;
+
 -- ── Split ────────────────────────────────────────────────────
 -- A whole-book row covers each rubric its reviewer has a review for, or,
 -- before any review exists, every rubric of the book: the rubrics the
@@ -191,9 +201,13 @@ drop function if exists public.auto_decline_other_assignments();
 
 -- ── A decline on the old page ends open rows only ────────────
 -- Replaces the function from 20261214090000_record_reviewer_declines.sql, which
--- knew one row per reviewer and book. Run this file after that one. Changed:
--- removed and cancelled rows do not count, and work started on a rubric that
--- was since taken away does not block declining the rest.
+-- knew one row per reviewer and book. Changed:
+--   * removed and cancelled rows do not count;
+--   * work started on a rubric that was since taken away does not block
+--     declining the rest;
+--   * a review made ahead is deleted only if nothing was written in it;
+--   * the book goes back to the coordinator only when the dashboard shows no
+--     open work on it, which includes reviews nobody assigned.
 
 create or replace function public.apply_reviewer_decline()
   returns trigger
@@ -217,13 +231,17 @@ begin
 
   if exists (
     select 1 from public.reviews rv
-    join public.document_assignments a
-      on a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
-     and (a.rubric_id is null or a.rubric_id = rv.rubric_id)
     where rv.document_id = new.document_id
       and rv.reviewer_id = new.reviewer_id
       and rv.status in ('in_progress', 'submitted')
-      and a.declined_at is null and a.removed_at is null and a.cancelled_at is null
+      -- Unless every assignment of that rubric has ended.
+      and (not exists (select 1 from public.document_assignments a
+                        where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
+                          and a.rubric_id = rv.rubric_id)
+           or exists (select 1 from public.document_assignments a
+                       where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
+                         and (a.rubric_id is null or a.rubric_id = rv.rubric_id)
+                         and a.declined_at is null and a.removed_at is null and a.cancelled_at is null))
   ) then
     raise exception 'This review was already started and can no longer be declined.'
       using errcode = '55000';
@@ -235,15 +253,19 @@ begin
     and reviewer_id = new.reviewer_id
     and declined_at is null and removed_at is null and cancelled_at is null;
 
-  delete from public.reviews
-  where document_id = new.document_id
-    and reviewer_id = new.reviewer_id
-    and status = 'assigned';
+  delete from public.reviews rv
+  where rv.document_id = new.document_id
+    and rv.reviewer_id = new.reviewer_id
+    and rv.status = 'assigned'
+    and nullif(btrim(rv.notes), '') is null
+    and nullif(btrim(rv.overall_comment), '') is null
+    and not exists (select 1 from public.review_scores s where s.review_id = rv.id)
+    and not exists (select 1 from public.score_comments c where c.review_id = rv.id)
+    and not exists (select 1 from public.annotations n where n.review_id = rv.id);
 
   if not exists (
-    select 1 from public.document_assignments
-    where document_id = new.document_id
-      and declined_at is null and removed_at is null and cancelled_at is null
+    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[new.document_id])) a
+    where a ->> 'state' not in ('declined', 'removed', 'cancelled')
   ) then
     update public.documents
     set coordinator_released_at = null

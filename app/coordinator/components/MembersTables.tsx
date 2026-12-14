@@ -48,6 +48,12 @@ function TrainingPair({ hub, rubric }: { hub: IsoDay | null; rubric: IsoDay | nu
 export function MembersTables({ institution, reviewers: initialReviewers, rubrics, homeWork, today, domains }: MembersTablesProps) {
   const router = useRouter()
   const [reviewers, setReviewers] = useState(initialReviewers)
+  // A refresh or another college brings a new list, which replaces this one.
+  const [received, setReceived] = useState(initialReviewers)
+  if (received !== initialReviewers) {
+    setReceived(initialReviewers)
+    setReviewers(initialReviewers)
+  }
   const [saving, setSaving] = useState<Record<string, boolean>>({})
   const [cellErrors, setCellErrors] = useState<Record<string, string | undefined>>({})
   const [error, setError] = useState<ApiError | null>(null)

@@ -28,3 +28,26 @@ describe('reading the review', () => {
     expect(readable).toEqual(['submitted', 'released'])
   })
 })
+
+describe('who can reach a review', () => {
+  it('hides a book of another college, by review id and by assignment id', async () => {
+    const books = await booksOf('jordan')
+    expect(findReview(books, 'doc-other', 'review-as-other', null)).toBeNull()
+    expect(findReview(books, 'doc-other', null, 'as-other')).toBeNull()
+  })
+
+  it('refuses the other college itself, and shows its review to a district account', async () => {
+    await expect(booksOf('jordan', 'college-b')).rejects.toThrow()
+    expect(findReview(await booksOf('dana', 'college-b'), 'doc-other', null, 'as-other')).not.toBeNull()
+  })
+
+  it('hides a review that belongs to another book', async () => {
+    expect(findReview(await booksOf('jordan'), 'doc-ready', 'review-as-submitted', 'as-submitted')).toBeNull()
+  })
+
+  it('never opens the content of removed work', async () => {
+    const removed = findReview(await booksOf('jordan'), 'doc-invited', null, 'as-removed')
+    expect(removed?.assignment.state).toBe('removed')
+    expect(readableReviewId(removed!.assignment)).toBeNull()
+  })
+})

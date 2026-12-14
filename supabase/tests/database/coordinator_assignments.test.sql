@@ -80,8 +80,11 @@ insert into public.document_assignments (id, document_id, reviewer_id, assigned_
 insert into public.document_assignments (id, document_id, reviewer_id, assigned_by, rubric_id, created_at) values
   ('9a000000-0000-0000-0000-000000000005', 'aa000000-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000015',
    'ba000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002', '2026-12-02 08:05+00');
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at) values
   ('aa000000-0000-0000-0000-000000000001', 'ba000000-0000-0000-0000-000000000015', 'Busy', '2026-12-03 08:00+00');
+set local session_replication_role = origin;
 
 -- Ria Three's review was moved from another console onto the old path; the
 -- notes count as work.

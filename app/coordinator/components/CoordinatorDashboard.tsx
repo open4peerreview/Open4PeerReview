@@ -42,26 +42,32 @@ export async function CoordinatorDashboard({ tab, book, college }: CoordinatorDa
         initialTab={isTab(tab) ? tab : 'need-assignment'}
         initialBookId={null}
         initialHistory={null}
+        overview={null}
         membersTable={<MembersSection />}
       />
     )
   }
 
   const openBook = book && dashboard.data.books.some(b => b.id === book) ? book : null
-  const [initialHistory, homeWork] = await Promise.all([
+  const [initialHistory, homeWork, overview] = await Promise.all([
     openBook ? api.getHistory(openBook) : Promise.resolve<Result<CycleEvent[]> | null>(null),
     // Part 8 (ST-16): this college's reviewers working for other colleges.
     api.listHomeReviewerWork(college || undefined),
+    // Part 9 (ST-19, ST-21): only a district account may ask for it.
+    dashboard.data.access === 'district' ? api.getDistrictOverview() : Promise.resolve(null),
   ])
 
   return (
     <CoordinatorDashboardClient
+      // Another college starts clean: no open dialog, search or message carries over.
+      key={dashboard.data.institution.id}
       dashboard={dashboard.data}
       notices={dashboard.notices}
       error={null}
       initialTab={isTab(tab) ? tab : 'need-assignment'}
       initialBookId={openBook}
       initialHistory={initialHistory}
+      overview={overview}
       membersTable={
         <MembersTables
           institution={dashboard.data.institution}

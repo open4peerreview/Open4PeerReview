@@ -28,8 +28,10 @@ create or replace function public.apply_reviewer_decline()
 as $$
 begin
   -- One decline per document at a time, so the last two reviewers declining
-  -- together cannot each miss the other's.
-  perform 1 from public.documents where id = new.document_id for update;
+  -- together cannot each miss the other's. Not "for update": the foreign key
+  -- check already holds a key share lock on this row, and two declines would
+  -- then wait for each other.
+  perform 1 from public.documents where id = new.document_id for no key update;
 
   -- Nothing active to decline: not assigned, or already stamped by
   -- auto_decline_other_assignments(), which adds its review_declines rows after.

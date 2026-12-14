@@ -162,15 +162,21 @@ select is((select count(*) from public.review_declines where document_id = 'a800
 select hasnt_trigger('public', 'document_acceptances', 'trg_auto_decline_other_assignments', 'old accept: the trigger is gone');
 
 -- Old decline: counts for the work that existed then, not for work assigned later.
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at)
 values ('a8000000-0000-0000-0000-000000000002', 'b8000000-0000-0000-0000-000000000013', 'Busy', '2026-12-05 09:00+00');
+set local session_replication_role = origin;
 update public.document_assignments set created_at = '2026-12-04 09:00+00'
  where document_id = 'a8000000-0000-0000-0000-000000000002' and reviewer_id = 'b8000000-0000-0000-0000-000000000013';
 insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, created_at) values
   ('a8000000-0000-0000-0000-000000000001', 'b8000000-0000-0000-0000-000000000013', 'b8000000-0000-0000-0000-000000000001',
    'a0000001-0000-0000-0000-000000000001', '2026-12-06 09:00+00');
+-- Saved before the decline trigger existed, so it must not run here.
+set local session_replication_role = replica;
 insert into public.review_declines (document_id, reviewer_id, note, created_at)
 values ('a8000000-0000-0000-0000-000000000001', 'b8000000-0000-0000-0000-000000000013', 'Busy', '2026-12-05 09:00+00');
+set local session_replication_role = origin;
 
 select is((select string_agg(distinct a ->> 'state', ',') from jsonb_array_elements(public.coordinator_assignments_json(array['a8000000-0000-0000-0000-000000000002'::uuid])) a
             where a -> 'reviewer' ->> 'userId' = 'b8000000-0000-0000-0000-000000000013'),

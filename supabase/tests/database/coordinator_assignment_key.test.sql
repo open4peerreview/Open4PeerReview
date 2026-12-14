@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(31);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -205,6 +205,37 @@ select is((select count(*) from public.document_assignments
   'old decline: removed and cancelled assignments keep their own ending');
 select is((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
   'old decline: the book goes back once nobody has open work, whatever ended the rest');
+
+-- Old decline: what was written stays, and work nobody assigned counts.
+insert into public.documents (id, author_id, title, file_type, coordinator_released_at)
+select v.id::uuid, 'b8000000-0000-0000-0000-000000000010', 'Ky Kept', 'pdf', now()
+  from (values ('a8000000-0000-0000-0000-000000000005'), ('a8000000-0000-0000-0000-000000000006')) v(id);
+insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id) values
+  ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000011', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001'),
+  ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000011', 'b8000000-0000-0000-0000-000000000001', 'a0000002-0000-0000-0000-000000000002'),
+  ('a8000000-0000-0000-0000-000000000006', 'b8000000-0000-0000-0000-000000000012', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001');
+insert into public.reviews (document_id, reviewer_id, rubric_id, status, overall_comment, notes, submitted_at) values
+  ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000011', 'a0000001-0000-0000-0000-000000000001', 'assigned', 'Kept comment', null, null),
+  ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000011', 'a0000002-0000-0000-0000-000000000002', 'assigned', null, null, null),
+  ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000013', 'a0000001-0000-0000-0000-000000000001', 'submitted', null, 'Done', now()),
+  ('a8000000-0000-0000-0000-000000000006', 'b8000000-0000-0000-0000-000000000012', 'a0000002-0000-0000-0000-000000000002', 'submitted', null, 'Done', now());
+select lives_ok($$ insert into public.review_declines (document_id, reviewer_id, note)
+  values ('a8000000-0000-0000-0000-000000000005', 'b8000000-0000-0000-0000-000000000011', 'No time') $$,
+  'old decline: a review made ahead does not block it');
+select is((select string_agg(overall_comment, ',') from public.reviews
+            where document_id = 'a8000000-0000-0000-0000-000000000005' and reviewer_id = 'b8000000-0000-0000-0000-000000000011'),
+  'Kept comment', 'old decline: a comment already written is kept');
+select is((select count(*) from public.reviews
+            where document_id = 'a8000000-0000-0000-0000-000000000005' and reviewer_id = 'b8000000-0000-0000-0000-000000000011')::int, 1,
+  'old decline: the empty review made ahead is removed');
+select isnt((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000005'), null,
+  'old decline: the book stays while a review nobody assigned waits for the coordinator');
+select throws_ok($$ insert into public.review_declines (document_id, reviewer_id, note)
+  values ('a8000000-0000-0000-0000-000000000006', 'b8000000-0000-0000-0000-000000000012', 'No time') $$,
+  '55000', null, 'old decline: refused when they started a rubric nobody assigned them');
+select is((select count(*) from public.document_assignments
+            where document_id = 'a8000000-0000-0000-0000-000000000006' and declined_at is not null)::int, 0,
+  'old decline: a refused decline changes nothing');
 
 select * from finish();
 rollback;

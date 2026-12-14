@@ -500,7 +500,7 @@ export function SubmissionModal({
           type="email"
           placeholder="author@college.edu"
           value={authorEmail}
-          onChange={e => { setAuthorEmail(e.target.value); setAuthorEmailError(null); touch() }}
+          onChange={e => { setAuthorEmail(e.target.value); if (authorEmailError) { setAuthorEmailError(null); setError(null) } touch() }}
           disabled={loading}
           error={authorEmailError ?? undefined}
           helperText="Receives the report. An invite is sent if they have no account yet."

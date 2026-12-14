@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import Link, { useLinkStatus } from 'next/link'
 import type { DistrictCollege, DistrictOverview, Institution, Result, Tab } from '@/lib/coordinator/types'
 import { DataTable, type DataTableColumn } from '@/components/ui/DataTable'
 import { Banner } from '@/components/ui/Banner'
@@ -21,6 +21,12 @@ function Count({ n }: { n: number }) {
   return <span className={n === 0 ? 'tabular-nums text-text-muted' : 'tabular-nums font-semibold'}>{n}</span>
 }
 
+/** Shown beside the college's name while its dashboard loads. */
+function Opening() {
+  const { pending } = useLinkStatus()
+  return pending ? <span role="status" className="ml-2 font-normal text-text-muted">Opening…</span> : null
+}
+
 /**
  * ST-19: every college of the district with its books per tab, overdue work and
  * coordinators. The contract returns only this district's colleges.
@@ -39,6 +45,7 @@ export function DistrictColleges({ overview, collegeHref }: DistrictCollegesProp
           className="rounded-sm font-semibold text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           {c.institution.name}
+          <Opening />
         </Link>
       ),
     },

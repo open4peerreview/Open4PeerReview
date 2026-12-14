@@ -49,6 +49,15 @@ import { deleteDraft } from '../actions'
 
 // The literal `id: '…'` entries are checked against the contract's TABS
 // (tests/coordinator/contract-doc.test.ts).
+/** What an empty tab will hold, following the contract's rule for each tab. */
+const EMPTY_TAB: Record<Tab, string> = {
+  'need-assignment': 'New submissions, and books with a rubric that has no reviewer, appear here.',
+  'under-review': 'Books with a reviewer who has not finished yet appear here.',
+  'need-approval': 'Books with a submitted review for you to check appear here.',
+  'approved': 'Books whose reviews are all approved appear here.',
+  'closed': 'Books whose review cycle is closed appear here.',
+}
+
 const TAB_ITEMS: { id: Tab; label: string }[] = [
   { id: 'need-assignment', label: 'Need Assignment' },
   { id: 'under-review', label: 'Under Review' },
@@ -259,6 +268,7 @@ export function CoordinatorDashboardClient({
   const [pageFeedback, setPageFeedback] = useState<{ success: string | null; error: string | null; notices: Notice[] } | null>(null)
   const searchSeq = useRef(0)
   const [, startTransition] = useTransition()
+  const [switchingCollege, startSwitch] = useTransition()
 
   const books = dashboard?.books ?? []
   const openBook = useMemo(() => books.find(b => b.id === openBookId) ?? null, [books, openBookId])
@@ -550,7 +560,8 @@ export function CoordinatorDashboardClient({
           current={dashboard.institution}
           options={dashboard.switchableInstitutions}
           accessLabel={dashboard.access === 'district' ? 'District' : 'Coordinator'}
-          onSwitch={college => router.push(collegeHref(pathname, college, view === 'members' ? 'members' : 'books'))}
+          onSwitch={college => startSwitch(() => router.push(collegeHref(pathname, college, view === 'members' ? 'members' : 'books')))}
+          disabled={switchingCollege}
         />
       )}
       // Not on the district pages, where it would not be clear which college gets the book.
@@ -616,8 +627,9 @@ export function CoordinatorDashboardClient({
   }
 
   return (
-    <DashboardShell sidebar={sidebar} rightPanel={isDistrictView(view) ? undefined : rightPanel}>
-      <div className="px-8 py-8">
+    <DashboardShell sidebar={<div className="h-full" inert={switchingCollege}>{sidebar}</div>} rightPanel={isDistrictView(view) ? undefined : rightPanel}>
+      {/* The old college stays on screen until the new one arrives: dimmed, and not clickable (nor is the sidebar, where Submit would open for it). */}
+      <div className={`px-8 py-8 ${switchingCollege ? 'opacity-60' : ''}`} aria-busy={switchingCollege} inert={switchingCollege}>
 
         {view === 'all' && overview && (
           <>
@@ -723,7 +735,7 @@ export function CoordinatorDashboardClient({
                 </div>
 
                 {inTab.length === 0 ? (
-                  <EmptyState message="Nothing here yet." sub={`No books are ${TAB_ITEMS.find(t => t.id === activeTab)?.label.toLowerCase()}.`} />
+                  <EmptyState message="Nothing here yet." sub={EMPTY_TAB[activeTab]} />
                 ) : shown.length === 0 ? (
                   <div className="flex flex-col items-center gap-3">
                     <EmptyState className="w-full" message="Nothing matches." sub="Try another search, or show every book." />

@@ -149,12 +149,14 @@ function cardsFromContract(assignments: MyAssignment[], documents: Doc[], userId
 async function legacyCards(supabase: Supabase, userId: string) {
   const documents = await getAllDocumentsWithRubrics(supabase)
 
-  // Fetch coordinator assignments for this reviewer (non-declined only)
+  // Fetch coordinator assignments for this reviewer (open ones only)
   const { data: assignmentsData } = await supabase
     .from('document_assignments')
     .select('document_id')
     .eq('reviewer_id', userId)
     .is('declined_at', null)
+    .is('removed_at', null)
+    .is('cancelled_at', null)
   const assignedIds = new Set((assignmentsData ?? []).map(a => a.document_id))
 
   // Each rubric assigned to a document has its own independent review row

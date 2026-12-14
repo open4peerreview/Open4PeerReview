@@ -9,7 +9,7 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, Id, InstitutionReviewer, IsoDay, MyAssignment,
+  AssignInput, Book, ContactLog, CycleEvent, DistrictOverview, GrantInput, Id, InstitutionReviewer, IsoDay, MyAssignment,
   RegisterInput, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges, TrainingInput,
 } from '@/lib/coordinator/types'
 
@@ -105,6 +105,18 @@ export async function logContact(input: ContactLog): Promise<Result<null>> {
 /** A training date, today or earlier, or null to clear it. Display only; never blocks an assignment. */
 export async function recordTraining(input: TrainingInput): Promise<Result<InstitutionReviewer>> {
   return refreshed(await getCoordinatorApi().recordTraining(input))
+}
+
+// ── District (Part 9, #43, ST-21) ─────────────────────────────────────────
+
+/** Give someone with an account access to one college, or to the whole district. */
+export async function grantAccess(input: GrantInput): Promise<Result<DistrictOverview>> {
+  return refreshed(await getCoordinatorApi().grantAccess(input))
+}
+
+/** End one access at once. Not your own, and not the last district account. */
+export async function revokeAccess(grantId: Id): Promise<Result<DistrictOverview>> {
+  return refreshed(await getCoordinatorApi().revokeAccess(grantId))
 }
 
 // ── Reviewer (Part 7, #41, ST-7) ─────────────────────────────────────────

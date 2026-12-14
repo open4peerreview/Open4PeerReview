@@ -205,9 +205,10 @@ drop function if exists public.auto_decline_other_assignments();
 --   * removed and cancelled rows do not count;
 --   * work started on a rubric that was since taken away does not block
 --     declining the rest;
+--   * nobody can decline a book after starting a review nobody assigned them;
 --   * a review made ahead is deleted only if nothing was written in it;
---   * the book goes back to the coordinator only when the dashboard shows no
---     open work on it, which includes reviews nobody assigned.
+--   * the book does not go back to the coordinator while anyone has a started
+--     review on it.
 
 create or replace function public.apply_reviewer_decline()
   returns trigger
@@ -219,15 +220,6 @@ begin
   -- One change per book at a time. Not "for update": the foreign key check
   -- already holds a key share lock on this row.
   perform 1 from public.documents where id = new.document_id for no key update;
-
-  if not exists (
-    select 1 from public.document_assignments
-    where document_id = new.document_id
-      and reviewer_id = new.reviewer_id
-      and declined_at is null and removed_at is null and cancelled_at is null
-  ) then
-    return new;
-  end if;
 
   if exists (
     select 1 from public.reviews rv
@@ -247,6 +239,15 @@ begin
       using errcode = '55000';
   end if;
 
+  if not exists (
+    select 1 from public.document_assignments
+    where document_id = new.document_id
+      and reviewer_id = new.reviewer_id
+      and declined_at is null and removed_at is null and cancelled_at is null
+  ) then
+    return new;
+  end if;
+
   update public.document_assignments
   set declined_at = now(), decline_note = new.note
   where document_id = new.document_id
@@ -261,11 +262,16 @@ begin
     and nullif(btrim(rv.overall_comment), '') is null
     and not exists (select 1 from public.review_scores s where s.review_id = rv.id)
     and not exists (select 1 from public.score_comments c where c.review_id = rv.id)
+    and not exists (select 1 from public.review_rubric_submissions b where b.review_id = rv.id)
     and not exists (select 1 from public.annotations n where n.review_id = rv.id);
 
   if not exists (
-    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[new.document_id])) a
-    where a ->> 'state' not in ('declined', 'removed', 'cancelled')
+    select 1 from public.document_assignments
+    where document_id = new.document_id
+      and declined_at is null and removed_at is null and cancelled_at is null
+  ) and not exists (
+    select 1 from public.reviews
+    where document_id = new.document_id and status in ('in_progress', 'submitted')
   ) then
     update public.documents
     set coordinator_released_at = null

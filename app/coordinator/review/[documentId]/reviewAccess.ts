@@ -1,4 +1,5 @@
 import type { Assignment, Book, BookRubric } from '@/lib/coordinator/types'
+import { formatDate } from '@/app/coordinator/components/coordinatorFormat'
 
 // Which work the screening page (ST-11) shows, decided only from the books the
 // contract returned, so a link can never reach a book this person does not manage.
@@ -26,4 +27,19 @@ export function findReview(books: Book[], documentId: string, reviewId: string |
  */
 export function readableReviewId(a: Assignment): string | null {
   return a.state === 'submitted' || a.state === 'released' ? a.reviewId : null
+}
+
+/** Why there is no decision to make, for every state that has none. */
+export function nothingToDecide(a: Assignment): string {
+  const name = a.reviewer.name
+  const on = a.timeline.endedAt ? ` on ${formatDate(a.timeline.endedAt)}` : ''
+  switch (a.state) {
+    case 'awaiting_acceptance': return `${name} has not answered the request to review yet.`
+    case 'not_started': return `${name} accepted and has not started yet.`
+    case 'in_progress': return `${name} is still working on this review. You can decide once it is submitted.`
+    case 'declined': return `${name} declined this review${on}. There is nothing to decide.`
+    case 'removed': return `${name} was taken off this rubric${on}. There is nothing to decide.`
+    case 'cancelled': return `${name}’s work was cancelled${on}. There is nothing to decide.`
+    default: return 'There is nothing to decide on this review.'
+  }
 }

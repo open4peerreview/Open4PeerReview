@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button'
 import { approveReview, returnReview } from '@/app/coordinator/contract-actions'
 import { ReviewProgress } from '@/app/coordinator/components/ReviewProgress'
 import { formatDate, pagesSummary } from '@/app/coordinator/components/coordinatorFormat'
+import { nothingToDecide } from './reviewAccess'
 
 /**
  * Whether the ratings and comments are shown below.
@@ -89,7 +90,7 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
   } else {
     decision = (
       <Banner tone="neutral">
-        {name}’s work on this rubric was {a.state} on {formatDate(a.timeline.endedAt)}. There is nothing to decide.
+        {nothingToDecide(a)}
       </Banner>
     )
   }

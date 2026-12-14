@@ -31,4 +31,11 @@ describe('deciding on a review', () => {
     expect(html).toContain('Release to author')
     expect(html).toContain('Send back to reviewer')
   })
+
+  it('describes unfinished work in words, without a status code or an empty date', async () => {
+    const html = await render('withheld', { state: 'in_progress', reviewId: null })
+    expect(html).toContain('is still working on this review')
+    expect(html).not.toContain('in_progress')
+    expect(html).not.toContain(' on —')
+  })
 })

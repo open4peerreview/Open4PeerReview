@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(34);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -203,8 +203,8 @@ select is((select decline_note from public.document_assignments
 select is((select count(*) from public.document_assignments
             where document_id = 'a8000000-0000-0000-0000-000000000004' and declined_at is not null)::int, 1,
   'old decline: removed and cancelled assignments keep their own ending');
-select is((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
-  'old decline: the book goes back once nobody has open work, whatever ended the rest');
+select isnt((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
+  'old decline: the book stays while it holds a started review, even of a removed assignment');
 
 -- Old decline: what was written stays, and work nobody assigned counts.
 insert into public.documents (id, author_id, title, file_type, coordinator_released_at)
@@ -236,6 +236,22 @@ select throws_ok($$ insert into public.review_declines (document_id, reviewer_id
 select is((select count(*) from public.document_assignments
             where document_id = 'a8000000-0000-0000-0000-000000000006' and declined_at is not null)::int, 0,
   'old decline: a refused decline changes nothing');
+update public.document_assignments set removed_at = now() where document_id = 'a8000000-0000-0000-0000-000000000006';
+select throws_ok($$ insert into public.review_declines (document_id, reviewer_id, note)
+  values ('a8000000-0000-0000-0000-000000000006', 'b8000000-0000-0000-0000-000000000012', 'No time') $$,
+  '55000', null, 'old decline: refused for that review also when nothing else is open');
+
+-- Nobody started anything: the book goes back, whatever ended the other rows.
+insert into public.documents (id, author_id, title, file_type, coordinator_released_at)
+values ('a8000000-0000-0000-0000-000000000007', 'b8000000-0000-0000-0000-000000000010', 'Ky Back', 'pdf', now());
+insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id, cancelled_at) values
+  ('a8000000-0000-0000-0000-000000000007', 'b8000000-0000-0000-0000-000000000012', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', now()),
+  ('a8000000-0000-0000-0000-000000000007', 'b8000000-0000-0000-0000-000000000011', 'b8000000-0000-0000-0000-000000000001', 'a0000001-0000-0000-0000-000000000001', null);
+select lives_ok($$ insert into public.review_declines (document_id, reviewer_id, note)
+  values ('a8000000-0000-0000-0000-000000000007', 'b8000000-0000-0000-0000-000000000011', 'No time') $$,
+  'old decline: the last open reviewer can decline');
+select is((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000007'), null,
+  'old decline: the book goes back once nobody has open or started work');
 
 select * from finish();
 rollback;

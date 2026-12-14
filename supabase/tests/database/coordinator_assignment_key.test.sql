@@ -203,8 +203,8 @@ select is((select decline_note from public.document_assignments
 select is((select count(*) from public.document_assignments
             where document_id = 'a8000000-0000-0000-0000-000000000004' and declined_at is not null)::int, 1,
   'old decline: removed and cancelled assignments keep their own ending');
-select isnt((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
-  'old decline: the book stays while it holds a started review, even of a removed assignment');
+select is((select coordinator_released_at from public.documents where id = 'a8000000-0000-0000-0000-000000000004'), null,
+  'old decline: the book goes back, although a removed assignment left a started review');
 
 -- Old decline: what was written stays, and work nobody assigned counts.
 insert into public.documents (id, author_id, title, file_type, coordinator_released_at)

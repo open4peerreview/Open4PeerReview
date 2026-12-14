@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Card } from '@/components/ui/Card'
 import { Alert } from '@/components/ui/Alert'
-import { safeNextPath } from '@/lib/auth/redirects'
+import { authLinkErrorMessage, dashboardForRoles, safeNextPath } from '@/lib/auth/redirects'
 import { DEV_LOGIN_ACCOUNTS, type DevLoginRole } from '@/lib/dev-login-accounts'
 
 export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
@@ -15,12 +15,14 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   const router = useRouter()
   const searchParams = useSearchParams()
+  // /auth/confirm and /auth/callback bounce here with ?error=<code> when an
+  // email link is expired, already used or malformed.
+  const [error, setError] = useState<string | null>(() => authLinkErrorMessage(searchParams.get('error')))
   const supabase = createClient()
 
   // Only trust a same-origin relative path (e.g. from the extension's Console
@@ -44,12 +46,7 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
           .eq('id', data.user.id)
           .maybeSingle()
 
-        const roles: string[] = profileData?.roles ?? []
-        let destination = '/reviewer'
-        if (roles.includes('coordinator')) destination = '/coordinator'
-        else if (roles.includes('author')) destination = '/author'
-
-        router.push(next ?? destination)
+        router.push(next ?? dashboardForRoles(profileData?.roles ?? []))
         router.refresh()
       }
 
@@ -65,7 +62,7 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
       if (error) {
         setError(error.message.endsWith('.') ? error.message : error.message + '.')
       } else {
-        setMessage('Check your email to confirm your account.')
+        setMessage(`We sent a confirmation link to ${email}. Open it to activate your account.`)
       }
     }
 

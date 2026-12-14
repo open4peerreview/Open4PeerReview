@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button'
 import { SelectionCard } from '@/components/ui/SelectionCard'
 import { StepIndicator } from '@/components/ui/StepIndicator'
 import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog'
+import { Banner } from '@/components/ui/Banner'
 import { isValidOerUrl, isTorusUrl } from '@/lib/oer-platform'
 import { mergeChapterPages } from '@/lib/oer-toc'
 import { ChapterPicker } from '@/components/patterns/ChapterPicker'
@@ -39,7 +40,7 @@ interface RubricOption {
  * Authors starts empty, an Author email field is added and "Submit for Review
  * To" is hidden (the book goes to the coordinator's own college). After the
  * book is saved the caller names the author; if only that step fails the modal
- * stays open with the message and the next try does not save a second book.
+ * stays open, asks only for the author's email and does not save a second book.
  * Declared here with plain types: this file queries the database itself, so it
  * must not import the coordinator contract (tests/coordinator, boundary).
  */
@@ -111,6 +112,10 @@ export function SubmissionModal({
 
   const isOther = subjectMatter === OTHER_SENTINEL
   const finalSubjectMatter = isOther ? customSubject.trim() : subjectMatter
+
+  // The book is saved and only naming its author failed. The form is closed for
+  // good then: the saved book would not pick up any further change.
+  const onlyAuthorLeft = !!coordinator && submittedDocumentId !== null
 
   function touch() {
     if (!touched) setTouched(true)
@@ -203,7 +208,7 @@ export function SubmissionModal({
   }, [isOpen, documentId])
 
   function handleCloseAttempt() {
-    if (touched) {
+    if (touched || onlyAuthorLeft) {
       setShowConfirmDialog(true)
     } else {
       onClose()
@@ -441,7 +446,7 @@ export function SubmissionModal({
 
   async function handleSubmit() {
     setError(null)
-    if (!checkAuthorEmail()) { setStep(1); return }
+    if (!checkAuthorEmail()) { if (!onlyAuthorLeft) setStep(1); return }
     setLoading(true)
     try {
       // Coordinator mode keeps the saved id, so a failed second step never saves twice.
@@ -453,10 +458,7 @@ export function SubmissionModal({
       if (coordinator) {
         const result = await coordinator.onSubmitted(savedId, authorEmail.trim())
         if (!result.ok) {
-          if (result.field === 'authorEmail') {
-            setAuthorEmailError(result.message)
-            setStep(1)
-          }
+          if (result.field === 'authorEmail') setAuthorEmailError(result.message)
           setError(result.message)
           return
         }
@@ -889,7 +891,32 @@ export function SubmissionModal({
     </div>
   )
 
+  const authorLeftContent = (
+    <div className="space-y-5">
+      <Banner tone="warning" title={`“${title.trim()}” is saved, but its author is not set yet`}>
+        Its details can be edited from the dashboard once the author is set.
+      </Banner>
+      <Input
+        label="Author email"
+        type="email"
+        value={authorEmail}
+        onChange={e => { setAuthorEmail(e.target.value); setAuthorEmailError(null); setError(null) }}
+        disabled={loading}
+        error={authorEmailError ?? undefined}
+        helperText="Receives the report. An invite is sent if they have no account yet."
+      />
+      {error && !authorEmailError && <Banner tone="error">{error}</Banner>}
+    </div>
+  )
+
   // ── Footer ────────────────────────────────────────────────────────────────
+
+  const authorLeftFooter = (
+    <div className="shrink-0 flex items-center justify-end gap-3 px-6 py-4 border-t border-[var(--color-border)] bg-[var(--color-surface-card)]">
+      <Button variant="secondary" size="md" onClick={handleCloseAttempt} disabled={loading}>Close</Button>
+      <Button variant="primary" size="md" loading={loading} onClick={handleSubmit}>Set author</Button>
+    </div>
+  )
 
   const footer = (
     <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-t border-[var(--color-border)] bg-[var(--color-surface-card)]">
@@ -969,19 +996,23 @@ export function SubmissionModal({
                   </svg>
                 </button>
               </div>
-              <StepIndicator steps={STEPS} currentStep={step} />
+              {!onlyAuthorLeft && <StepIndicator steps={STEPS} currentStep={step} />}
             </div>
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-6 py-6">
-              {step === 1 && step1Content}
-              {step === 2 && step2Content}
-              {step === 3 && step3Content}
-              {step === 4 && step4Content}
-              {step === 5 && step5Content}
+              {onlyAuthorLeft ? authorLeftContent : (
+                <>
+                  {step === 1 && step1Content}
+                  {step === 2 && step2Content}
+                  {step === 3 && step3Content}
+                  {step === 4 && step4Content}
+                  {step === 5 && step5Content}
+                </>
+              )}
             </div>
 
-            {footer}
+            {onlyAuthorLeft ? authorLeftFooter : footer}
 
           </div>
         </ModalContent>
@@ -990,16 +1021,17 @@ export function SubmissionModal({
       <ConfirmationDialog
         isOpen={showConfirmDialog}
         onClose={() => setShowConfirmDialog(false)}
-        title="Exit submission?"
-        message="Do you want to save your progress before exiting?"
-        confirmLabel="Save as draft"
-        discardLabel="Discard"
+        title={onlyAuthorLeft ? 'Leave without setting the author?' : 'Exit submission?'}
+        message={onlyAuthorLeft ? 'The book is already saved, with you as its author.' : 'Do you want to save your progress before exiting?'}
+        confirmLabel={onlyAuthorLeft ? 'Go back' : 'Save as draft'}
+        discardLabel={onlyAuthorLeft ? 'Leave' : 'Discard'}
         onConfirm={() => {
           setShowConfirmDialog(false)
-          handleSaveAsDraft()
+          if (!onlyAuthorLeft) handleSaveAsDraft()
         }}
         onDiscard={() => {
           setShowConfirmDialog(false)
+          if (onlyAuthorLeft) router.refresh()
           resetAll()
           onClose()
         }}

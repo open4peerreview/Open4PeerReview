@@ -95,6 +95,11 @@ erDiagram
   for them, removes their review rows that were never started, and clears
   `coordinator_released_at` once nobody is assigned. It refuses to decline work
   that was already started.
+- `release_document(p_document_id)` — RPC the old coordinator page calls to
+  release a book to reviewers. Only the author can update `documents`, so this
+  sets `coordinator_released_at` for the author's coordinator
+  (`is_org_coordinator_for_document`) when it is empty, and nothing else. It
+  refuses drafts. Remove it with the old page.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 

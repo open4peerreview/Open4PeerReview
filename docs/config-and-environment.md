@@ -146,22 +146,27 @@ directly or bookmark.
 
 ### Emails from Supabase Auth
 
-Links in sign-up emails go to `/auth/confirm` with a token hash, which the
+Links in sign-up and password-reset emails go to `/auth/confirm` with a token hash, which the
 server verifies, so they work on any device.
 
 - **Local:** sign-up asks for confirmation, as on the hosted projects. Read the
   mail at http://localhost:54324. Links go to `http://localhost:3000`. The
-  template is `supabase/templates/confirmation.html`. In the first seconds after
+  templates are in `supabase/templates/`. In the first seconds after
   `npx supabase start` a mail can still use Supabase's default template; sign up
   again a minute later.
 - **Staging and production:** set these by hand in each project's dashboard,
   under Authentication. Merging code does not change them.
   1. Email Templates → Confirm signup: the same link as in the local template,
      `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
-  2. URL Configuration → Site URL: that environment's own address.
+  2. Email Templates → Reset password: the link in `recovery.html`, the same
+     with `type=recovery`.
+  3. URL Configuration → Site URL: that environment's own address. Redirect
+     URLs: add `<that address>/auth/callback**`, which reset links use until
+     step 2 is done.
 
-  Until step 1 is done, emails keep the old link. It works only in the browser
-  that signed up; elsewhere `/login` now explains that the link is not valid.
+  Until steps 1 and 2 are done, emails keep the old link. It works only in the
+  browser that asked for it; elsewhere the page explains that the link is not
+  valid.
 
 ## Type regeneration
 

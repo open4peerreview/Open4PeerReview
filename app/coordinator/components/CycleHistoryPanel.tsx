@@ -1,5 +1,6 @@
 import type { CycleEvent, EventType } from '@/lib/coordinator/types'
 import { Banner } from '@/components/ui/Banner'
+import { formatDay } from './coordinatorFormat'
 
 function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ')
@@ -7,18 +8,43 @@ function cx(...parts: (string | false | null | undefined)[]) {
 
 type Kind = 'submission' | 'assign' | 'reviewer' | 'contact' | 'decision' | 'end'
 
+/** The words for the submission fields the contract logs (SubmissionChanges and the mock's keys). */
+const FIELD_LABELS: Record<string, string> = {
+  title: 'the title',
+  authors: 'the authors',
+  subjectMatter: 'the subject area',
+  license: 'the license',
+  disclosure: 'the third-party disclosure',
+  thirdPartyDisclosure: 'the third-party disclosure',
+  sourceUrl: 'the link',
+  rubricIds: 'the rubrics',
+}
+
 const EVENTS: Record<EventType, { kind: Kind; text: (e: CycleEvent) => string }> = {
   submission_received:  { kind: 'submission', text: () => 'submitted the book' },
   author_set:           { kind: 'submission', text: e => `set the author${e.change?.to ? ` to ${e.change.to}` : ''}` },
-  submission_edited:    { kind: 'submission', text: e => `changed ${e.change?.field ?? 'the submission'}` },
+  submission_edited:    { kind: 'submission', text: e => {
+    const c = e.change
+    if (!c) return 'changed the submission'
+    const field = FIELD_LABELS[c.field] ?? c.field
+    if (c.from && c.to) return `changed ${field} from “${c.from}” to “${c.to}”`
+    if (c.to) return `set ${field} to “${c.to}”`
+    if (c.from) return `cleared ${field} (was “${c.from}”)`
+    return `changed ${field}`
+  } },
   submission_accepted:  { kind: 'decision',   text: () => 'accepted the submission' },
   availability_asked:   { kind: 'contact',    text: e => `asked ${e.reviewerName ?? 'reviewers'} about availability` },
   reviewer_assigned:    { kind: 'assign',     text: e => `assigned ${e.reviewerName ?? 'a reviewer'}` },
   assignment_accepted:  { kind: 'reviewer',   text: () => 'accepted the review' },
   assignment_declined:  { kind: 'reviewer',   text: () => 'declined the review' },
   reviewer_removed:     { kind: 'assign',     text: e => `removed ${e.reviewerName ?? 'a reviewer'}` },
-  reviewer_reassigned:  { kind: 'assign',     text: e => `reassigned to ${e.reviewerName ?? 'another reviewer'}` },
-  due_date_changed:     { kind: 'assign',     text: e => `moved the due date${e.change?.to ? ` to ${e.change.to}` : ''}` },
+  // reviewerName is the reviewer taken off; change.to is the one who takes over.
+  reviewer_reassigned:  { kind: 'assign',     text: e => `reassigned ${e.reviewerName ? `${e.reviewerName}’s work` : 'the work'} to ${e.change?.to ?? 'another reviewer'}` },
+  due_date_changed:     { kind: 'assign',     text: e => {
+    const name = e.reviewerName ? `${e.reviewerName}’s ` : ''
+    if (e.change?.to) return `moved ${name}due date to ${formatDay(e.change.to)}${e.change.from ? ` (was ${formatDay(e.change.from)})` : ''}`
+    return `removed ${name}due date${e.change?.from ? ` (was ${formatDay(e.change.from)})` : ''}`
+  } },
   check_in_sent:        { kind: 'contact',    text: e => `checked in with ${e.reviewerName ?? 'the reviewer'}` },
   reminder_sent:        { kind: 'contact',    text: e => `reminded ${e.reviewerName ?? 'the reviewer'}` },
   author_reminded:      { kind: 'contact',    text: () => 'reminded the author' },

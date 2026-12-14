@@ -9,7 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 The OER Certification Hub is a peer review platform for Open Educational Resources (OER), built in partnership with CMU's Open Learning Initiative (OLI) and Maricopa Community Colleges. It replaces a slow, email-based review process with an automated "Certification Hub" using standardized rubrics and digital stamps.
 
 **Repository:** github.com/open4peerreview/Open4PeerReview
-**Production (Vercel):** https://open4-peer-review.vercel.app (the older `oerhub.vercel.app` and `annotation-platform-seven.vercel.app` URLs are stale)
+**Production (Vercel):** https://open4-peer-review.vercel.app — deploys from the `production` branch, promoted via a tagged GitHub Release. (The older `oerhub.vercel.app` and `annotation-platform-seven.vercel.app` URLs are stale.)
+**Staging (Vercel):** https://open4-peer-review-git-main-open4-peer-review.vercel.app — auto-deploys from `main`; behind Vercel deployment protection, internal use only. See "Environments and releases" under Git Workflow for the full flow.
 **Status:** Active development. Core review workflows are built and functional — author/reviewer dashboards, the reviewer console, the review report (author feedback view), the OER submission flow, onboarding, and settings. Current focus: a new browser-extension-based review workflow for interactive OER (starting with OLI Torus) that can't be ingested and rendered directly into the platform, plus bringing that extension's visual design in line with the platform's design tokens.
 **Program:** METALS Capstone (spring–fall 2026; handover in mid-December 2026)
 **Process:** Lean development with iterative Build–Measure–Learn cycles across multiple MVP releases (Discover → Ideate → Release → Rediscover)
@@ -46,12 +47,13 @@ Package manager is npm. Node scripts live in `package.json`.
 - The `@` import alias resolves to the repo root (aliased in both `tsconfig.json` and `vitest.config.ts`).
 
 ### Browser extension (separate esbuild pipeline)
-- `npm run build:ext` — build the extension against the **production** OER Hub URL → `extension/dist/`.
-- `npm run build:ext:dev` — build against `localhost:3000` (`OERHUB_ENV=dev`).
+- `npm run build:ext` — build the extension against **production** → `extension/dist/`.
+- `npm run build:ext:dev` — build against **local** (`localhost:3000` + local Supabase stack, `OERHUB_ENV=dev`).
+- `npm run build:ext:staging` — build against **staging** (`OERHUB_ENV=staging`).
 - `npm run watch:ext` / `npm run watch:ext:dev` — rebuild on change.
-- `npm run package:ext` — production build + zip → `extension/dist.zip` (runs `extension/build.mjs` then `extension/package.mjs`).
+- `npm run package:ext` — production build + zip → `extension/open4-peer-review-extension.zip` (runs `extension/build.mjs` then `extension/package.mjs`).
 - Build script: `extension/build.mjs`. The target OER Hub URL is baked in at build time based on `OERHUB_ENV`, so pick the matching command for where the app is running.
-- `extension/dist/`, `extension/dist.zip`, and `extension/dist.crx` are all gitignored and never committed. Run `npm run build:ext` (or `build:ext:dev`) to generate `extension/dist/` before loading it unpacked, or `npm run package:ext` for a fresh zip — don't assume any of these exist in a fresh clone, and don't try to "update" one in git.
+- `extension/dist/`, `extension/open4-peer-review-extension.zip`, and `extension/dist.crx` are all gitignored and never committed. Run `npm run build:ext` (or `build:ext:dev`) to generate `extension/dist/` before loading it unpacked, or `npm run package:ext` for a fresh zip — don't assume any of these exist in a fresh clone, and don't try to "update" one in git.
 
 ### Local Supabase (Docker)
 A local Supabase stack lives in `supabase/` (`config.toml`, `migrations/`, `seed.sql`); the `supabase` CLI is a devDependency, so use `npx supabase …`. Prefer it for any work that writes data.
@@ -100,7 +102,7 @@ A single person may hold multiple roles simultaneously (e.g., an author for thei
 
 - **Author (Sarah):** Submits OER, tracks review progress, receives structured feedback, performs revisions. *Built.*
 - **Reviewer (James):** Evaluates OER using a side-by-side workspace with rubric-based annotation tools. *Built* — including a separate browser-extension path for OER that can't be rendered inside the platform (see below).
-- **Coordinator (Mark):** Manages the review pipeline, assigns reviewers, mediates feedback quality. *First version built* (see Platform Structure); being redesigned for Release 1 — see the team's Coordinator Dashboard plan.
+- **Coordinator (Mark):** Manages the review pipeline, assigns reviewers, mediates feedback quality. *Release 1 screens built* on sample data; the backend is being connected (see Platform Structure).
 - **Adopter (Educator):** Discovers certified/peer-reviewed OER through some public-facing surface — exact form isn't finalized yet (could be a public listing/landing page of certified resources, or similar). *Not yet built.* The underlying digital-stamp/certification concept is in the PRD; a separate, lower-priority read-only browser extension for surfacing certification info on external OER sites (OpenStax, Pressbooks) is also scoped but backlogged.
 
 ---
@@ -115,7 +117,11 @@ Rather than a fixed set of lettered "blocks," here's what actually exists today,
 - **Review Report** — read-only split-screen feedback view for authors, reusing the same OER-panel component from the Reviewer Console in a disabled/read-only mode.
 - **OER Submission flow** — icon radio cards for format/scope selection, multi-page upload support.
 - **Onboarding, navbar, settings modal** — built. Note: this is a simpler flow than the more elaborate multi-role/multi-stage onboarding described in the current PRD — that fuller version has not been implemented yet.
-- **Coordinator Dashboard** (`app/coordinator/`) — first version built. Review Management has four tabs: Need Assignment, Under Review, Need Approval, Approved. A Members page lists people in the organization. Coordinators can assign reviewers and release a document to them, and approve a submitted review or return it to the reviewer with a note. Submitting OER on an author's behalf is not built yet. `CoordinatorUploadFlow`, `CoordinatorDraftCard`, `EditDraftForm`, `PendingDocActions` and `ReviewerAvailableCard` are not rendered by any page. Server actions live in `app/coordinator/actions.ts`; the review-approval page is `app/coordinator/review/[documentId]`. Release 1 will substantially change this surface, so check the current plan before large changes.
+- **Coordinator Dashboard** (`app/coordinator/`) — Release 1 is built on an API contract (`docs/coordinator/`, `lib/coordinator/`): check, edit and accept a submission; find, ask and assign reviewers; follow up, reassign and close a cycle; screen one review; submit for an author; reviewer training and work for other colleges on Members. Not built yet: the district view (#43) and the college list (#44).
+  - Pages and server actions (`contract-actions.ts`) get data only from `getCoordinatorApi()`, on the server. A file that imports it must not query Supabase itself; `tests/coordinator` checks this.
+  - `COORDINATOR_API=mock` runs it on sample data, never on the production site. Without it the contract answers `NOT_IMPLEMENTED` and the earlier dashboard (`LegacyCoordinatorDashboard`, `actions.ts`) is shown, until the backend is connected (#48).
+  - Previews without sign-in: `/dev/coordinator-dashboard`, `/dev/reviewer-dashboard`, `/dev/coordinator-ui`.
+  - `CoordinatorUploadFlow`, `CoordinatorDraftCard`, `EditDraftForm`, `PendingDocActions` and `ReviewerAvailableCard` are older components that no page renders. Don't build on them.
 - **Browser extension (`extension/` folder)** — a write-capable extension purpose-built for reviewing OLI Torus content. Injects a floating Shadow-DOM panel into the live Torus page, mirroring the platform's rubric interface; supports text highlights and hotspot annotations (for non-text elements); captures a screenshot on every annotation. Currently built in vanilla TypeScript with esbuild — it does not share components, build pipeline, or CSS with the Next.js app. Bringing it into visual alignment with the platform is in progress (see Design System below).
 - **Read-only discovery extension** (separate from the above) — scoped in the PRD for surfacing certification badges on external OER sites, for the Adopter role. Backlogged, not started.
 
@@ -259,7 +265,7 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 4. Before opening a PR, bring in the latest main: `git fetch && git merge origin/main`, then resolve any conflicts.
 5. Push: `git push -u origin <branch-name>` the first time, then `git push`. Push at least at the end of each work session.
 6. Open a PR against `main` only when the change is finished. Fill in `.github/pull_request_template.md`: what changed and why, how to test, screenshots if visible. For early feedback, share the preview link or a screenshot instead.
-7. CI (`.github/workflows/ci.yml`: lint, type-check, extension type-check, tests, extension build) and the Vercel preview must pass. Then ask a teammate to review. You can't approve your own PR.
+7. CI (`.github/workflows/ci.yml`: lint, type-check, extension type-check, tests, extension build, database tests) and the Vercel preview must pass. Then ask a teammate to review. You can't approve your own PR.
 8. Merge with **Squash and merge**. Check that the squash title describes the whole change.
 9. Clean up: `git switch main && git pull && git branch -D <branch-name> && git fetch --prune`.
 10. Verify the change on the environment that `main` deploys to, then tell the team. Don't merge the next change until the previous one is verified.
@@ -271,11 +277,11 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 - Keep PRs readable in 10–20 minutes. Split anything bigger.
 
 ### Environments and releases
-- Decided at the Oct 7, 2026 team meeting: two environments, because the Supabase free plan allows two projects.
-  - **dev**: `main` auto-deploys here, and this is where QA happens.
-  - **prod**: deploys only from a tagged release (SemVer, e.g. `v1.4.0`), so prod runs exactly what QA tested.
-- **Local:** each developer can run their own database with the local Supabase stack (see Commands). Use it for anything that writes data, and for testing migrations.
-- **Hosted setup status is not yet confirmed in this file.** Until the team confirms that a separate dev Supabase project and dev Vercel deployment exist, assume the hosted Supabase project in `.mcp.json` holds **real data**. Ask before running anything that writes to it, and never apply schema changes to it directly.
+- Three environments: **local** (Supabase CLI stack, Docker), **staging** ("O4PR Staging" Supabase project — `main` auto-deploys here, and this is where QA happens), **production** ("O4PR Production" Supabase project — deploys only from the `production` branch, so prod runs exactly what QA tested).
+- Flow: feature/fix branch → PR (CI + Vercel preview) → squash merge to `main` (deploys staging) → publishing a GitHub Release tagged `vX.Y.Z` fast-forwards the `production` branch to that commit (Vercel deploys it) and attaches the built extension zip to the release (`.github/workflows/release.yml`). Pre-release tags (e.g. `v1.0.0-rc.1`) skip the production promotion but still get the zip attached.
+- The extension has its own per-environment build mode matching these three environments (`npm run build:ext` = production, `build:ext:staging`, `build:ext:dev` = local) — see `docs/config-and-environment.md` and `docs/extension.md` for the full breakdown; don't duplicate it here.
+- Testers install/update the extension from the Releases zip rather than the Chrome Web Store (not yet published): https://github.com/open4peerreview/Open4PeerReview/releases/latest/download/open4-peer-review-extension.zip — see `docs/extension.md` for the unpack/reload steps.
+- The hosted Supabase projects hold **shared data**. Use the local stack (see Commands) for anything that writes data and for testing migrations. Ask before running anything that writes to a hosted project, and never apply schema changes to one directly.
 
 ### Local Supabase Safety Rules
 - Don't run `supabase link`, `supabase db push`, or any command with `--linked` or `--remote` unless teammates have approved it. These can change the shared databases.
@@ -338,7 +344,7 @@ Partners: CMU Open Learning Initiative (OLI), Maricopa Community Colleges
 Core review workflows are built and functional: author and reviewer dashboards, the reviewer console (annotation + rubric scoring), the review report (author-facing feedback view), the OER submission flow, and a simple onboarding/settings/navbar layer.
 
 Active focus (fall 2026):
-- **Coordinator Dashboard, Release 1** — redesign of the first-version coordinator surface (see the team's Coordinator Dashboard plan), tracked in issue #36. Frontend and backend build in parallel against an API contract with mock data (`docs/coordinator/`, `lib/coordinator/`), on the `feature/coordinator-api-contract` branch until it merges.
+- **Coordinator Dashboard, Release 1** — tracked in #36. The screens are on `main`, built on the API contract with sample data; connecting the backend and testing end to end is next (#48).
 - **Browser extension** — the write-capable extension for annotating live OLI Torus pages (text highlights, hotspots, per-annotation screenshots), the reviewer dashboard's Begin/Continue Review entry point, and the screenshot-based panel in the review console. The extension is also being brought into visual alignment with the platform's design tokens, since it was originally built with its own hardcoded styling.
 - **Ingestion** — PDF upload, URL submission (OpenStax, Pressbooks including custom domains such as `open.maricopa.edu`, detected from the page HTML), and OLI Torus, each with its own viewer and interaction elements (see Content Rendering).
 

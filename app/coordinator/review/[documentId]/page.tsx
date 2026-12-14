@@ -2,20 +2,32 @@ import { redirect, notFound } from 'next/navigation'
 import { Suspense } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { getDocumentFeedback, getSignedUrl } from '@/lib/supabase/queries'
+import { getCoordinatorApi } from '@/lib/coordinator'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { CoordinatorDecisionClient } from './CoordinatorDecisionClient'
+import { CoordinatorReviewScreen } from './CoordinatorReviewScreen'
+import { loadReviewContent } from './loadReviewContent'
+import { findReview, readableReviewId } from './reviewAccess'
 
-export default async function CoordinatorReviewPage({
-  params,
-}: {
-  params: Promise<{ documentId: string }>
-}) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
+// Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
+// The book and the reviewer come from getCoordinatorApi(), called here on the
+// server; this file must not call supabase.from() (tests/coordinator). The
+// review's ratings and comments still come from the review service through
+// getDocumentFeedback, since the contract never carries review content.
+//
+// Until the real backend is connected (#48) the contract answers
+// NOT_IMPLEMENTED; the page that exists today is then shown unchanged.
 
-  const { documentId } = await params
+type SearchParams = Record<string, string | string[] | undefined>
 
+function first(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+type Supabase = Awaited<ReturnType<typeof createClient>>
+
+/** The page before the contract: the first submitted review, decided through actions.ts. */
+async function LegacyCoordinatorReviewPage({ supabase, documentId }: { supabase: Supabase; documentId: string }) {
   try {
     const data = await getDocumentFeedback(supabase, documentId)
     if (!data.isCoordinator) redirect('/coordinator')
@@ -52,4 +64,45 @@ export default async function CoordinatorReviewPage({
   } catch {
     notFound()
   }
+}
+
+export default async function CoordinatorReviewPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ documentId: string }>
+  searchParams: Promise<SearchParams>
+}) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+
+  const { documentId } = await params
+  const query = await searchParams
+  const college = first(query.college) ?? null
+
+  const dashboard = await getCoordinatorApi().getDashboard(college || undefined)
+  if (!dashboard.ok && dashboard.error.code === 'NOT_AUTHENTICATED') redirect('/login')
+  if (!dashboard.ok && dashboard.error.code === 'NOT_IMPLEMENTED') {
+    return <LegacyCoordinatorReviewPage supabase={supabase} documentId={documentId} />
+  }
+
+  const reviewId = first(query.review) ?? null
+  const assignmentId = first(query.assignment) ?? null
+  const found = dashboard.ok ? findReview(dashboard.data.books, documentId, reviewId, assignmentId) : null
+  const readable = found ? readableReviewId(found.assignment) : null
+  const content = readable ? await loadReviewContent(supabase, documentId, readable) : null
+  return (
+    <CoordinatorReviewScreen
+      dashboard={dashboard}
+      documentId={documentId}
+      reviewId={reviewId}
+      assignmentId={assignmentId}
+      tab={first(query.tab) ?? null}
+      college={college}
+      dashboardPath="/coordinator"
+      content={content}
+      contentStatus={!readable ? 'withheld' : content ? 'ready' : 'failed'}
+    />
+  )
 }

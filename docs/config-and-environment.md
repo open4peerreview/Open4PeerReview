@@ -1,5 +1,36 @@
 # Configuration & Environment
 
+## Environments
+
+Three environments, each with its own Supabase project and (for the web app)
+its own Vercel deployment target:
+
+| Environment | App URL | Supabase project | Extension build |
+| --- | --- | --- | --- |
+| **Local** | `http://localhost:3000` | Supabase CLI local stack (Docker) | `npm run build:ext:dev` |
+| **Staging** | `https://open4-peer-review-git-main-open4-peer-review.vercel.app` (auto-deploys from `main`, behind Vercel deployment protection; internal use) | "O4PR Staging" | `npm run build:ext:staging` |
+| **Production** | `https://open4-peer-review.vercel.app` (deploys from the `production` branch, moved there by publishing a tagged GitHub Release) | "O4PR Production" | `npm run build:ext` (default) |
+
+Flow: a feature/fix branch opens a PR (CI + Vercel preview) → squash merge to
+`main` → staging. Publishing a GitHub Release with a tag like `vX.Y.Z` runs
+`.github/workflows/release.yml`, which fast-forwards the `production` branch
+to that commit (so Vercel deploys it) and attaches the packaged extension zip
+to the release. Pre-release tags (e.g. `v1.0.0-rc.1`) skip the production
+promotion but still get the zip attached. See
+[extension.md](extension.md#build-modes) for the extension's per-environment
+build commands.
+
+Because each environment points at a different Supabase project, the
+`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` values (web app)
+and the equivalent build-time values in `extension/build.mjs` (extension) also
+differ per environment — same variable/config-key names, different values.
+**Vercel environment variables are scoped Production vs. Preview** (Vercel's
+own distinction): the Production scope holds the "O4PR Production" project's
+values and is used for the `production`-branch deployment; the Preview scope
+(which also covers the `main` auto-deploy that serves as staging) holds the
+"O4PR Staging" project's values. Local development uses `.env.local` pointed
+at the local Supabase stack.
+
 ## Environment variables
 
 | Variable | Used by | Description |
@@ -31,8 +62,9 @@ variables**.
   a server-only workflow needs it, keep it in a server-only env var and use it
   only in Route Handlers / Server Actions.
 - **Extension credentials:** the extension does **not** read these env vars at
-  runtime — it hardcodes its Supabase URL/anon key and injects the app origin
-  (`OERHUB_URL`) at build time. See [extension.md](extension.md).
+  runtime. It gets its own, separately-maintained per-environment Supabase
+  URL/anon key and app origin (`OERHUB_URL`), injected at build time from
+  `extension/build.mjs`. See [extension.md](extension.md).
 
 ## Local development
 
@@ -51,36 +83,42 @@ Full script set (`package.json`):
 | `npm run dev` / `build` / `start` | Next.js dev / production build / serve |
 | `npm run lint` | ESLint |
 | `npm test` | Vitest (`vitest run`) — tests under `features/ai-chat/__tests__/` |
-| `npm run build:ext` | Build the extension into `extension/dist/` (production `OERHUB_URL`) |
-| `npm run build:ext:dev` | Same, with `OERHUB_URL=http://localhost:3000` |
-| `npm run watch:ext` / `watch:ext:dev` | Rebuild the extension on change |
-| `npm run package:ext` | Build + zip the extension to `extension/dist.zip` |
+| `npm run build:ext` | Build the extension into `extension/dist/` targeting **production** (default) |
+| `npm run build:ext:dev` | Same, targeting **local** (`OERHUB_ENV=dev`) |
+| `npm run build:ext:staging` | Same, targeting **staging** (`OERHUB_ENV=staging`) |
+| `npm run watch:ext` / `watch:ext:dev` | Rebuild the extension on change (production / local) |
+| `npm run package:ext` | Build (production) + zip the extension to `extension/open4-peer-review-extension.zip` |
 
 ### Local Supabase setup
 
-The project points at a **hosted** Supabase project by default; there is no
-top-level `supabase/` directory or `config.toml` checked in, so a local stack is
-optional. A **read-only** Supabase **MCP server** is configured in `.mcp.json`
-(scoped to the hosted project) for inspecting schema, RLS policies, and
-advisors. Authentication happens through the browser; no credentials are stored
-in the file.
+Local development uses the Supabase CLI's **local stack** (Postgres/Auth/
+Storage via Docker), checked in under `supabase/` (`config.toml`,
+`migrations/`, `seed.sql`) — this is the **Local** environment described
+above, separate from the hosted "O4PR Staging" and "O4PR Production"
+projects. A **read-only** Supabase **MCP server** is also configured in
+`.mcp.json`, scoped to one of the hosted projects, for inspecting schema, RLS
+policies, and advisors without needing the local stack running. Authentication
+for the MCP server happens through the browser; no credentials are stored in
+the file.
 
-To run Supabase locally:
+To run it:
 
 ```bash
-npx supabase init      # creates supabase/ + config.toml (currently absent)
 npx supabase start     # local Postgres/Auth/Storage via Docker
 npx supabase status    # prints the local API URL + anon key
 ```
 
-Then point `.env.local` at the printed local URL and anon key. Because there is
-no committed migration history, a fresh local database will be **empty** — you
-must apply the schema and RLS manually (dashboard SQL export or, ideally, after
-adopting `supabase/migrations/`). See the migration section in
-[database.md](database.md).
+The local API defaults to `http://127.0.0.1:54321` (`supabase/config.toml`),
+with the same well-known local-dev anon key documented in
+[extension.md](extension.md). Point `.env.local` at the printed local URL and
+anon key; `npx supabase start` applies `supabase/migrations/` and
+`supabase/seed.sql` automatically, so the local database comes up with schema
+and seed data rather than empty. See the migration section in
+[database.md](database.md) for how the migrations themselves are managed.
 
-For most work, developing against a Supabase **branch** of the hosted project
-(via the Supabase CLI or MCP) is simpler than a full local stack.
+For quick one-off backend inspection, the read-only Supabase MCP server (or a
+Supabase CLI **branch** of a hosted project) is often simpler than standing up
+the full local stack.
 
 ## Type regeneration
 

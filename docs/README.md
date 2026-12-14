@@ -3,8 +3,10 @@
 Developer documentation for **Open 4 Peer Review (O4PR)** — internally the "OLI
 Annotation Platform" — a rubric-based peer-review tool for Open Educational
 Resources (OER). It has two clients over one Supabase backend: a Next.js web app
-(deployed to Vercel at `annotation-platform-seven.vercel.app`) and a Chrome
-extension that injects the review console into OLI Torus content.
+(deployed to Vercel, production at `open4-peer-review.vercel.app`) and a Chrome
+extension that injects the review console into OLI Torus content. See
+[config-and-environment.md](config-and-environment.md) for the local/staging/
+production environment split.
 
 ## Contents
 
@@ -28,12 +30,12 @@ extension that injects the review console into OLI Torus content.
 
 - **`<all_urls>` host permission** is broader than needed — narrow to
   `proton.oli.cmu.edu` and the app origin. See [extension.md](extension.md).
-- **Anon key hardcoded** in the extension's `background.ts` — move to a
-  build-time define. See [extension.md](extension.md).
 - **No top-level migrations** — schema and RLS live only in the hosted Supabase
   project (`schema.sql` is an empty placeholder). See [database.md](database.md).
 - **`cx()` is copy-pasted** across ~28 components — extract to a shared util.
   See [frontend.md](frontend.md).
-- **Domain coupling** — the production domain is hardcoded in the extension
-  build and background worker; update both together on any domain change. See
+- **Per-environment values live in `extension/build.mjs`** — the site URL and
+  Supabase URL/anon key for each of the three build environments (dev/staging/
+  production) are injected at build time rather than read from a config file;
+  keep the three entries in sync by hand when something changes. See
   [extension.md](extension.md).

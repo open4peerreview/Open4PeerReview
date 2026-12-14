@@ -7,6 +7,8 @@
 --      stay as history and do not count.
 --   3. Drop the trigger that declined every other reviewer of a book when one
 --      accepted: one reviewer's answer no longer affects another's.
+--   4. Let a decline on the old reviewer page touch only open rows: a removed
+--      or cancelled one keeps its own ending.
 --
 -- The old assign and decline code already handle several rows per reviewer
 -- (they no longer rely on the old key), and must be deployed before this.
@@ -186,3 +188,70 @@ create or replace trigger trg_guard_whole_book_assignment
 
 drop trigger if exists trg_auto_decline_other_assignments on public.document_acceptances;
 drop function if exists public.auto_decline_other_assignments();
+
+-- ── A decline on the old page ends open rows only ────────────
+-- Replaces the function from 20261214090000_record_reviewer_declines.sql, which
+-- knew one row per reviewer and book. Run this file after that one. Changed:
+-- removed and cancelled rows do not count, and work started on a rubric that
+-- was since taken away does not block declining the rest.
+
+create or replace function public.apply_reviewer_decline()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  -- One change per book at a time. Not "for update": the foreign key check
+  -- already holds a key share lock on this row.
+  perform 1 from public.documents where id = new.document_id for no key update;
+
+  if not exists (
+    select 1 from public.document_assignments
+    where document_id = new.document_id
+      and reviewer_id = new.reviewer_id
+      and declined_at is null and removed_at is null and cancelled_at is null
+  ) then
+    return new;
+  end if;
+
+  if exists (
+    select 1 from public.reviews rv
+    join public.document_assignments a
+      on a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
+     and (a.rubric_id is null or a.rubric_id = rv.rubric_id)
+    where rv.document_id = new.document_id
+      and rv.reviewer_id = new.reviewer_id
+      and rv.status in ('in_progress', 'submitted')
+      and a.declined_at is null and a.removed_at is null and a.cancelled_at is null
+  ) then
+    raise exception 'This review was already started and can no longer be declined.'
+      using errcode = '55000';
+  end if;
+
+  update public.document_assignments
+  set declined_at = now(), decline_note = new.note
+  where document_id = new.document_id
+    and reviewer_id = new.reviewer_id
+    and declined_at is null and removed_at is null and cancelled_at is null;
+
+  delete from public.reviews
+  where document_id = new.document_id
+    and reviewer_id = new.reviewer_id
+    and status = 'assigned';
+
+  if not exists (
+    select 1 from public.document_assignments
+    where document_id = new.document_id
+      and declined_at is null and removed_at is null and cancelled_at is null
+  ) then
+    update public.documents
+    set coordinator_released_at = null
+    where id = new.document_id;
+  end if;
+
+  return new;
+end;
+$$;
+
+revoke execute on function public.apply_reviewer_decline() from public, anon, authenticated;

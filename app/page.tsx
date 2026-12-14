@@ -1,11 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
-
-function dashboardForRoles(roles: string[]): string {
-  if (roles.includes('coordinator')) return '/coordinator'
-  if (roles.includes('author')) return '/author'
-  return '/reviewer'
-}
+import { dashboardForRoles } from '@/lib/auth/redirects'
 
 export default async function Home() {
   const supabase = await createClient()

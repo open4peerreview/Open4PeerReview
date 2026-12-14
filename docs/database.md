@@ -90,6 +90,11 @@ erDiagram
   policies.
 - `review_has_submission(...)`, `rubric_submitted_for_review(...)` — submission
   guards.
+- `apply_reviewer_decline()` — trigger on `review_declines`. Reviewers can only
+  read `document_assignments`, so this stamps `declined_at` and `decline_note`
+  for them, removes their review rows that were never started, and clears
+  `coordinator_released_at` once nobody is assigned. It refuses to decline work
+  that was already started.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 

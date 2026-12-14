@@ -627,8 +627,8 @@ export function CoordinatorDashboardClient({
   }
 
   return (
-    <DashboardShell sidebar={sidebar} rightPanel={isDistrictView(view) ? undefined : rightPanel}>
-      {/* The old college stays on screen until the new one arrives: dimmed, and not clickable. */}
+    <DashboardShell sidebar={<div className="h-full" inert={switchingCollege}>{sidebar}</div>} rightPanel={isDistrictView(view) ? undefined : rightPanel}>
+      {/* The old college stays on screen until the new one arrives: dimmed, and not clickable (nor is the sidebar, where Submit would open for it). */}
       <div className={`px-8 py-8 ${switchingCollege ? 'opacity-60' : ''}`} aria-busy={switchingCollege} inert={switchingCollege}>
 
         {view === 'all' && overview && (

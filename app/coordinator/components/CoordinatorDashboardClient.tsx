@@ -493,14 +493,17 @@ export function CoordinatorDashboardClient({
     if (!result.ok) {
       return { ok: false as const, message: result.error.message, field: result.error.code === 'VALIDATION' ? result.error.field : undefined }
     }
-    setPageFeedback({ success: `“${result.data.title}” submitted for ${authorEmail}. It is under Need Assignment, waiting to be accepted.`, error: null, notices: result.notices })
+    // Submitting saves a new book, so the draft it came from would stay and could be sent again.
+    const draftId = submitting?.draftId
+    const draftLeft = draftId ? await deleteDraft(draftId).then(() => false, () => true) : false
+    setPageFeedback({ success: `“${result.data.title}” submitted for ${authorEmail}. It is under Need Assignment, waiting to be accepted.`, error: draftLeft ? 'Its draft could not be removed. Delete it below, so the book is not submitted twice.' : null, notices: result.notices })
     setActiveTab('need-assignment')
     setOpenBookId(result.data.id)
     syncUrl('need-assignment', result.data.id)
     fetchHistory(result.data.id)
     router.refresh()
     return { ok: true as const }
-  }, [dashboard, fetchHistory, router])
+  }, [dashboard, submitting, fetchHistory, router])
 
   const confirmDeleteDraft = useCallback(async () => {
     if (!deletingDraft) return

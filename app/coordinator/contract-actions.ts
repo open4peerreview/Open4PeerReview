@@ -9,7 +9,8 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges,
+  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, RegisterInput, Result, ReviewerCandidate, ReviewerQuery,
+  SubmissionChanges,
 } from '@/lib/coordinator/types'
 
 function refreshed<T>(result: Result<T>): Result<T> {
@@ -24,6 +25,15 @@ function refreshed<T>(result: Result<T>): Result<T> {
 /** Who did what on one book, newest first. Loaded when a card is opened. */
 export async function loadHistory(documentId: Id): Promise<Result<CycleEvent[]>> {
   return getCoordinatorApi().getHistory(documentId)
+}
+
+/**
+ * Part 6 (ST-1): right after SubmissionModal saved a book for someone else,
+ * name the author and the college. Also corrects the author's email while
+ * they have not joined.
+ */
+export async function registerSubmission(documentId: Id, input: RegisterInput): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().registerSubmission(documentId, input))
 }
 
 /** Part 2 (ST-2): accept a new submission, once. */

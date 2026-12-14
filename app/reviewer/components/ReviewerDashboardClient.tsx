@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { acceptDocument, declineDocument } from '@/app/coordinator/actions'
 import { acceptMyDocument, declineMyDocument } from '@/app/coordinator/contract-actions'
-import type { ApiError, Notice } from '@/lib/coordinator/types'
+import type { ApiError, Notice, Result } from '@/lib/coordinator/types'
 import { Modal } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
@@ -56,16 +56,27 @@ export function ReviewerDashboardClient({
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ error: ApiError | null; notices: Notice[] }>({ error: null, notices: [] })
 
+  /** Runs one answer through the contract. A lost connection is shown too, and never leaves the buttons disabled. */
+  const answer = async (id: string, write: () => Promise<Result<unknown>>) => {
+    setPendingId(id)
+    try {
+      const result = await write()
+      setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
+      return result.ok
+    } catch {
+      setFeedback({ error: { code: 'CONFLICT', message: 'Your answer may not have been saved.' }, notices: [] })
+      return false
+    } finally {
+      setPendingId(null)
+    }
+  }
+
   const accept = async (id: string) => {
     if (source !== 'contract') {
       await acceptDocument(id)
       return true
     }
-    setPendingId(id)
-    const result = await acceptMyDocument(id)
-    setPendingId(null)
-    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
-    return result.ok
+    return answer(id, () => acceptMyDocument(id))
   }
 
   const decline = async (id: string, note: string) => {
@@ -73,11 +84,7 @@ export function ReviewerDashboardClient({
       await declineDocument(id, note)
       return true
     }
-    setPendingId(id)
-    const result = await declineMyDocument(id, note)
-    setPendingId(null)
-    setFeedback(result.ok ? { error: null, notices: result.notices } : { error: result.error, notices: [] })
-    return result.ok
+    return answer(id, () => declineMyDocument(id, note))
   }
 
   // Clear ?submitted from the URL so a refresh doesn't re-show the modal

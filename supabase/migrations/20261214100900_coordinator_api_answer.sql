@@ -15,7 +15,7 @@
 -- Errors: message = the contract code; detail = text safe to show; for
 -- VALIDATION, hint = the field.
 -- Test: supabase/tests/database/coordinator_answer.test.sql
--- Adds functions and one trigger. Safe to run more than once.
+-- Adds functions and two triggers. Safe to run more than once.
 
 -- The caller's assignments on a book that wait for an answer, as the
 -- dashboard shows them; CONFLICT if there are none or the cycle is closed. The
@@ -67,6 +67,14 @@ revoke execute on function public.lock_book_before_acceptance() from public, ano
 
 create or replace trigger trg_lock_book_before_acceptance
   before insert or update on public.document_acceptances
+  for each row
+  execute function public.lock_book_before_acceptance();
+
+-- The old decline too. Sent twice, it holds its own row while its trigger waits
+-- for the book, and assigning holds the book while it deletes that row. This
+-- runs before the row is locked.
+create or replace trigger trg_lock_book_before_decline
+  before insert or update on public.review_declines
   for each row
   execute function public.lock_book_before_acceptance();
 

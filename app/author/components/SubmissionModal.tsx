@@ -17,6 +17,7 @@ import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog'
 import { isValidOerUrl, isTorusUrl } from '@/lib/oer-platform'
 import { mergeChapterPages } from '@/lib/oer-toc'
 import { ChapterPicker } from '@/components/patterns/ChapterPicker'
+import { authorEmailProblem } from './coordinatorSubmission'
 
 type SourceTab = 'pdf' | 'openstax' | 'torus'
 
@@ -181,6 +182,7 @@ export function SubmissionModal({
         .filter((id: string | undefined): id is string => !!id)
       setSelectedRubrics(new Set(rubricIds))
 
+      // A draft does not keep the author's email, so a coordinator starts where it is asked.
       if (doc.file_type === 'pdf') {
         setSourceTab('pdf')
         setFile(null)
@@ -189,11 +191,11 @@ export function SubmissionModal({
         setSourceTab('torus')
         setTorusUrl(doc.source_url ?? '')
         setTorusCourseAccessCode((doc as { course_access_code?: string | null }).course_access_code ?? '')
-        setStep(rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
+        setStep(coordinator ? 1 : rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
       } else {
         setSourceTab('openstax')
         setOpenstaxUrl(doc.source_url ?? doc.file_url ?? '')
-        setStep(rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
+        setStep(coordinator ? 1 : rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
       }
     }
     loadDraft()
@@ -318,10 +320,17 @@ export function SubmissionModal({
 
   // ── Step validation ───────────────────────────────────────────────────────
 
+  /** Coordinator mode: the email must be usable before anything is saved. */
+  function checkAuthorEmail(): boolean {
+    const problem = coordinator ? authorEmailProblem(authorEmail) : null
+    if (problem) { setAuthorEmailError(problem); setError(problem) }
+    return problem === null
+  }
+
   function handleContinueStep1() {
     if (!title.trim())                    { setError('Resource title is required.'); return }
     if (!authors.trim())                  { setError('Author(s) is required.'); return }
-    if (coordinator && !authorEmail.trim()) { setAuthorEmailError('Author email is required.'); setError('Author email is required.'); return }
+    if (!checkAuthorEmail())              return
     if (!subjectMatter)                   { setError('Subject area is required.'); return }
     if (isOther && !customSubject.trim()) { setError('Please enter a subject area.'); return }
     if (sourceTab === 'pdf') {
@@ -432,6 +441,7 @@ export function SubmissionModal({
 
   async function handleSubmit() {
     setError(null)
+    if (!checkAuthorEmail()) { setStep(1); return }
     setLoading(true)
     try {
       // Coordinator mode keeps the saved id, so a failed second step never saves twice.

@@ -1,11 +1,12 @@
 // The rules every CoordinatorApi must follow. Point `setup` at the real backend to check it with the same tests.
 import { describe, expect, it } from 'vitest'
 import { createMockApi, type MockOptions } from '../../lib/coordinator/mock'
-import { createFixtures, MOCK_NOW, type MockDb } from '../../lib/coordinator/mock/fixtures'
+import { createFixtures, MOCK_NOW } from '../../lib/coordinator/mock/fixtures'
+import type { ModelData } from '../../lib/coordinator/model'
 import type { AssignInput, Assignment, Book, Dashboard, Id, Result, Tab } from '../../lib/coordinator/types'
 
 const setup = (options: MockOptions = {}) => {
-  const db: MockDb = createFixtures()
+  const db: ModelData = createFixtures()
   const as = (userId: string | null, more: MockOptions = {}) => createMockApi({ db, userId, ...options, ...more })
   return { db, as, api: as('jordan') }
 }
@@ -248,7 +249,7 @@ describe('dashboard (ST-2, ST-8, ST-9)', () => {
 
 describe('submit and check (ST-1, ST-2)', () => {
   // SubmissionModal saves the book; registerSubmission then adds the author email and the college.
-  const submitted = (db: MockDb, by: string, managing = 'college-a') => { db.docs.push({ ...db.docs.find((d) => d.id === 'doc-new')!, id: 'doc-s', title: 'New book', submittedById: by, authorId: by, managingId: managing, authors: 'Alex Moore' }); return 'doc-s' }
+  const submitted = (db: ModelData, by: string, managing = 'college-a') => { db.docs.push({ ...db.docs.find((d) => d.id === 'doc-new')!, id: 'doc-s', title: 'New book', submittedById: by, authorId: by, managingId: managing, authors: 'Alex Moore' }); return 'doc-s' }
   it('names an author who has no account, and shows they have not joined', async () => {
     const { api, db } = setup()
     const b = await ok(api.registerSubmission(submitted(db, 'jordan'), { authorEmail: ' Alex@Example.test ', institutionId: 'college-a' }))

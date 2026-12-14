@@ -142,7 +142,7 @@ If the app's domain, the database project, or the Torus host changes, several va
 | Torus host | Extension manifest, navigation filters, and URL checks |
 | Auth redirect URLs | The allowed-redirect list in the auth provider settings |
 
-Production currently runs at `https://annotation-platform-seven.vercel.app` with no custom domain planned. `CLAUDE.md` still lists an older prototype URL that should be corrected.
+Production currently runs at `https://open4-peer-review.vercel.app` with no custom domain planned.
 
 ---
 

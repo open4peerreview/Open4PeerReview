@@ -11,13 +11,20 @@ export function dashboardForRoles(roles: string[]): string {
 }
 
 /**
- * Only trust a same-origin relative path carried via `?next=` (e.g. the
- * extension's Console link bouncing through /login, or an email link's
- * `next` param). Never redirect to an absolute or protocol-relative URL.
+ * Only trust a same-origin relative path carried via `?next=` (for example the
+ * extension's Console link bouncing through /login). The URL parser decides, not
+ * a string check: it reads "\" as "/" and drops tabs and newlines, so
+ * "/\evil.com" would otherwise leave the site.
  */
 export function safeNextPath(raw: string | null | undefined): string | null {
-  if (!raw) return null
-  return raw.startsWith('/') && !raw.startsWith('//') ? raw : null
+  if (!raw || !raw.startsWith('/')) return null
+  const here = 'http://same-origin.invalid'
+  try {
+    const url = new URL(raw, here)
+    return url.origin === here && !url.pathname.startsWith('//') ? raw : null
+  } catch {
+    return null
+  }
 }
 
 /** Error codes the /auth/* routes put in `/login?error=` */
@@ -29,4 +36,11 @@ export const AUTH_LINK_ERROR_MESSAGES: Record<AuthLinkError, string> = {
   // message covers both.
   link_expired: 'That link has expired or was already used. Sign in, or sign up again to get a new one.',
   link_invalid: 'That link is not valid. Sign in, or sign up again to get a new one.',
+}
+
+/** The message for a `?error=` value, or null for anything that is not one of our codes. */
+export function authLinkErrorMessage(code: string | null): string | null {
+  return code !== null && Object.hasOwn(AUTH_LINK_ERROR_MESSAGES, code)
+    ? AUTH_LINK_ERROR_MESSAGES[code as AuthLinkError]
+    : null
 }

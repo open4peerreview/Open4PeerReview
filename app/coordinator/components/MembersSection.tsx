@@ -3,6 +3,8 @@ import { getCoordinatorDashboardData } from '@/lib/supabase/queries'
 import { EXPERT_DOMAIN_LABELS } from '@/types'
 import type { ExpertDomain } from '@/types'
 import { getHostname } from '@/lib/oer-platform'
+import { DataTable } from '@/components/ui/DataTable'
+import { EmptyState } from '@/components/ui/EmptyState'
 
 // The Members page as it existed before the contract, moved out of
 // CoordinatorDashboard so the dashboard can read from the coordinator API
@@ -14,6 +16,25 @@ import { getHostname } from '@/lib/oer-platform'
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+const NONE = <span className="text-text-muted">—</span>
+
+function sentenceCase(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The first three as chips, then how many more. */
+function Tags({ labels }: { labels: string[] }) {
+  if (labels.length === 0) return NONE
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {labels.slice(0, 3).map(label => (
+        <span key={label} className="rounded-full bg-surface-container-high px-2 py-0.5 text-label-sm font-label text-text-secondary">{label}</span>
+      ))}
+      {labels.length > 3 && <span className="text-label-sm font-label text-text-muted">+{labels.length - 3} more</span>}
+    </span>
+  )
 }
 
 export type MembersSectionPart = 'members' | 'domains'
@@ -47,119 +68,49 @@ export async function MembersSection({ sections = ['members', 'domains'] }: { se
 
   return (
     <section>
-      {!sections.includes('members') ? null : members.length === 0 ? (
-        <div className="rounded-xl border-2 border-dashed border-slate-200 py-10 text-center">
-          <p className="text-sm text-slate-500">No other members found for {institution}.</p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 bg-slate-50">
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Name</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Email</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Roles</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Reviewer type</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Expertise</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Rubric expertise</th>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">Joined</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {members.map(m => {
-                const roles: string[] = (m.roles ?? []) as string[]
-                const tags: string[] = (m.expertise_tags ?? []) as string[]
-                const specializations: string[] = (m.rubric_specializations ?? []) as string[]
-                return (
-                  <tr key={m.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3 font-medium text-slate-900">
-                      {m.display_name ?? <span className="text-slate-400 italic">—</span>}
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">{m.email}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {roles.length > 0 ? roles.map(r => (
-                          <span key={r} className="text-xs capitalize px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                            {r}
-                          </span>
-                        )) : <span className="text-slate-400 text-xs italic">none</span>}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-500 capitalize text-xs">
-                      {m.reviewer_type?.replace('_', ' ') ?? <span className="text-slate-300">—</span>}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {tags.slice(0, 3).map(t => (
-                          <span key={t} className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100">
-                            {EXPERT_DOMAIN_LABELS[t as ExpertDomain] ?? t}
-                          </span>
-                        ))}
-                        {tags.length > 3 && (
-                          <span className="text-xs text-slate-400">+{tags.length - 3} more</span>
-                        )}
-                        {tags.length === 0 && <span className="text-slate-300 text-xs">—</span>}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {specializations.slice(0, 3).map(id => {
-                          const title = rubricMap.get(id) ?? id
-                          return (
-                            <span key={id} className="text-xs px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-100">
-                              {title}
-                            </span>
-                          )
-                        })}
-                        {specializations.length > 3 && (
-                          <span className="text-xs text-slate-400">+{specializations.length - 3} more</span>
-                        )}
-                        {specializations.length === 0 && <span className="text-slate-300 text-xs">—</span>}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap">
-                      {m.created_at ? formatDate(m.created_at) : '—'}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+      {sections.includes('members') && (
+        members.length === 0 ? (
+          <EmptyState message={`No other members at ${institution} yet.`} />
+        ) : (
+          <DataTable
+            caption={`Members of ${institution}`}
+            rows={members}
+            rowKey={m => m.id}
+            columns={[
+              { id: 'name', header: 'Name', cell: m => m.display_name ? <span className="font-semibold">{m.display_name}</span> : NONE },
+              { id: 'email', header: 'Email', cell: m => m.email },
+              { id: 'roles', header: 'Roles', cell: m => <Tags labels={((m.roles ?? []) as string[]).map(sentenceCase)} /> },
+              { id: 'type', header: 'Reviewer type', cell: m => m.reviewer_type ? sentenceCase(m.reviewer_type.replace('_', ' ')) : NONE },
+              { id: 'expertise', header: 'Expertise', cell: m => <Tags labels={((m.expertise_tags ?? []) as string[]).map(t => EXPERT_DOMAIN_LABELS[t as ExpertDomain] ?? t)} /> },
+              { id: 'rubrics', header: 'Rubric expertise', cell: m => <Tags labels={((m.rubric_specializations ?? []) as string[]).map(id => rubricMap.get(id) ?? id)} /> },
+              { id: 'joined', header: 'Joined', cell: m => m.created_at ? <span className="whitespace-nowrap">{formatDate(m.created_at)}</span> : NONE },
+            ]}
+          />
+        )
       )}
 
-      {sections.includes('domains') && <>
-      <h2 className={`${sections.includes('members') ? 'mt-10' : ''} font-heading text-title-lg text-text-primary`}>Submitted domains</h2>
-      <p className="mt-1 mb-4 text-body-sm text-text-secondary">Every site members of {institution} have submitted OER from.</p>
-      {domains.length === 0 ? (
-        <div className="rounded-xl border-2 border-dashed border-slate-200 py-10 text-center">
-          <p className="text-sm text-slate-500">No OER URLs submitted yet.</p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 bg-slate-50">
-                {['Domain', 'Platform', 'Submissions', 'Submitted by', 'Last submitted'].map(h => (
-                  <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {domains.map(d => (
-                <tr key={d.host} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 font-medium text-slate-900">{d.host}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.platform}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.count}</td>
-                  <td className="px-4 py-3 text-slate-500">{[...d.submitters].join(', ')}</td>
-                  <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap">{formatDate(d.last)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {sections.includes('domains') && (
+        <>
+          <h2 className={`${sections.includes('members') ? 'mt-10 ' : ''}font-heading text-title-lg text-text-primary`}>Submitted domains</h2>
+          <p className="mt-1 mb-4 text-body-sm text-text-secondary">Every site members of {institution} have submitted OER from.</p>
+          {domains.length === 0 ? (
+            <EmptyState message="No links submitted yet." />
+          ) : (
+            <DataTable
+              caption={`Sites members of ${institution} submitted from`}
+              rows={domains}
+              rowKey={d => d.host}
+              columns={[
+                { id: 'domain', header: 'Domain', cell: d => <span className="font-semibold">{d.host}</span> },
+                { id: 'platform', header: 'Platform', cell: d => d.platform },
+                { id: 'count', header: 'Submissions', align: 'right', cell: d => <span className="tabular-nums">{d.count}</span> },
+                { id: 'by', header: 'Submitted by', cell: d => [...d.submitters].join(', ') },
+                { id: 'last', header: 'Last submitted', cell: d => <span className="whitespace-nowrap">{formatDate(d.last)}</span> },
+              ]}
+            />
+          )}
+        </>
       )}
-      </>}
     </section>
   )
 }

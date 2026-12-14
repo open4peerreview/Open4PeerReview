@@ -1,12 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
-import { Card } from '@/components/ui/Card'
 import { Alert } from '@/components/ui/Alert'
+import { AuthCard } from '@/components/auth/AuthCard'
 import { authLinkErrorMessage, dashboardForRoles, safeNextPath } from '@/lib/auth/redirects'
 import { DEV_LOGIN_ACCOUNTS, type DevLoginRole } from '@/lib/dev-login-accounts'
 
@@ -70,76 +71,67 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
   }
 
   return (
-    <main className="flex flex-1 min-h-0 overflow-y-auto items-center justify-center bg-surface">
-      <Card variant="elevated" className="flex w-full max-w-4xl overflow-hidden">
-        <div className="flex flex-col items-center justify-center gap-5 bg-surface-warm p-8 flex-1">
-          <img src="/logo.svg" alt="" className="w-20 h-20" />
-          <h2 className="font-heading text-heading-sm font-semibold text-text-primary text-center">
-            Welcome to Open4PeerReview
-          </h2>
-          <p className="font-body text-body-md text-text-muted text-center">
-            OER thrive when experts collaborate. Open4PeerReview brings together scholarly collaborators to ensure OER meets the highest standards of quality.
-          </p>
-        </div>
-        <div className="p-8 flex-1 flex flex-col gap-6">
-        <h1 className="text-heading-sm font-semibold font-heading text-text-primary">
-          {mode === 'login' ? 'Log In' : 'Sign Up'}
-        </h1>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {mode === 'signup' && (
-            <Input
-              type="text"
-              label="Display Name"
-              required
-              placeholder="Your name"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
-          )}
-
+    <AuthCard title={mode === 'login' ? 'Log In' : 'Sign Up'}>
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {mode === 'signup' && (
           <Input
-            type="email"
-            label="Email"
+            type="text"
+            label="Display Name"
             required
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Your name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
           />
+        )}
 
-          <Input
-            type="password"
-            label="Password"
-            required
-            placeholder="••••••••"
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+        <Input
+          type="email"
+          label="Email"
+          required
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
 
-          <Button type="submit" variant="primary" size="lg" fullWidth loading={loading}>
-            {mode === 'login' ? 'Sign In' : 'Create Account'}
-          </Button>
+        <Input
+          type="password"
+          label="Password"
+          required
+          placeholder="••••••••"
+          minLength={6}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
 
-          {error && <Alert variant="error" message={error} />}
-          {message && <Alert variant="success" message={message} />}
-        </form>
+        {mode === 'login' && (
+          <div className="flex justify-end">
+            <Button asChild variant="text" size="sm">
+              <Link href="/auth/forgot-password">Forgot password?</Link>
+            </Button>
+          </div>
+        )}
 
-        <p className="text-center text-body-md font-body text-text-muted">
-          {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
-          <Button
-            type="button"
-            variant="text"
-            onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError(null) }}
-          >
-            {mode === 'login' ? 'Sign up' : 'Sign in'}
-          </Button>
-        </p>
+        <Button type="submit" variant="primary" size="lg" fullWidth loading={loading}>
+          {mode === 'login' ? 'Sign In' : 'Create Account'}
+        </Button>
 
-        {devLoginEnabled && mode === 'login' && <DevSignInRow next={next} />}
-        </div>
-      </Card>
-    </main>
+        {error && <Alert variant="error" message={error} />}
+        {message && <Alert variant="success" message={message} />}
+      </form>
+
+      <p className="text-center text-body-md font-body text-text-muted">
+        {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
+        <Button
+          type="button"
+          variant="text"
+          onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError(null) }}
+        >
+          {mode === 'login' ? 'Sign up' : 'Sign in'}
+        </Button>
+      </p>
+
+      {devLoginEnabled && mode === 'login' && <DevSignInRow next={next} />}
+    </AuthCard>
   )
 }
 

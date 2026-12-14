@@ -27,7 +27,18 @@ export function safeNextPath(raw: string | null | undefined): string | null {
   }
 }
 
-/** Error codes the /auth/* routes put in `/login?error=` */
+/** Where a password-reset link leads once it is verified. */
+export const RESET_PASSWORD_PATH = '/auth/reset-password'
+
+/**
+ * Where a link that could not be verified leads: a reset link to the page that
+ * sends a new one, anything else to /login.
+ */
+export function failedLinkPath(error: AuthLinkError, isReset: boolean): string {
+  return `${isReset ? '/auth/forgot-password' : '/login'}?error=${error}`
+}
+
+/** Error codes the /auth/* routes put in `?error=` */
 export type AuthLinkError = 'link_expired' | 'link_invalid'
 
 /** User-facing copy for each `?error=` code on the login page. */

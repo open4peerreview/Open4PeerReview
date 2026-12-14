@@ -47,3 +47,17 @@ describe('/auth/callback', () => {
     expect(await go(callback, '/auth/callback?error=access_denied&error_code=otp_expired')).toBe('/login?error=link_expired')
   })
 })
+
+describe('password-reset links', () => {
+  it('lead to the new password, whichever template sent them', async () => {
+    expect(await go(confirm, '/auth/confirm?token_hash=t&type=recovery&next=/author')).toBe('/auth/reset-password')
+    expect(await go(callback, '/auth/callback?code=c&next=%2Fauth%2Freset-password')).toBe('/auth/reset-password')
+  })
+
+  it('offer a new link when they no longer work', async () => {
+    auth.verifyOtp.mockResolvedValue({ error: { code: 'otp_expired' } })
+    auth.exchangeCodeForSession.mockResolvedValue({ error: { message: 'x' } })
+    expect(await go(confirm, '/auth/confirm?token_hash=t&type=recovery')).toBe('/auth/forgot-password?error=link_expired')
+    expect(await go(callback, '/auth/callback?code=c&next=%2Fauth%2Freset-password')).toBe('/auth/forgot-password?error=link_invalid')
+  })
+})

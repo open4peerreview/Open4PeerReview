@@ -6,13 +6,14 @@
 //
 // The Supabase email templates must link to
 //   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email
-// (see supabase/templates/confirmation.html for the local copy).
+// or, for a password reset, &type=recovery (see supabase/templates/ for the
+// local copies).
 
 import { createClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import type { EmailOtpType } from '@supabase/supabase-js'
-import { dashboardForRoles, safeNextPath, type AuthLinkError } from '@/lib/auth/redirects'
+import { dashboardForRoles, failedLinkPath, RESET_PASSWORD_PATH, safeNextPath, type AuthLinkError } from '@/lib/auth/redirects'
 
 const OTP_TYPES: readonly EmailOtpType[] = ['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email']
 
@@ -26,32 +27,31 @@ export async function GET(request: NextRequest) {
   const type = searchParams.get('type')
   const next = safeNextPath(searchParams.get('next'))
 
-  const loginWithError = (error: AuthLinkError) =>
-    NextResponse.redirect(`${origin}/login?error=${error}`)
+  const linkFailed = (error: AuthLinkError) =>
+    NextResponse.redirect(`${origin}${failedLinkPath(error, type === 'recovery')}`)
 
   if (!tokenHash || !type || !isEmailOtpType(type)) {
-    return loginWithError('link_invalid')
+    return linkFailed('link_invalid')
   }
 
   const supabase = await createClient()
   const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash })
   if (error) {
-    return loginWithError(error.code === 'otp_expired' ? 'link_expired' : 'link_invalid')
+    return linkFailed(error.code === 'otp_expired' ? 'link_expired' : 'link_invalid')
+  }
+
+  // The user is signed in now; a reset link always leads to the new password.
+  if (type === 'recovery') {
+    return NextResponse.redirect(`${origin}${RESET_PASSWORD_PATH}`)
   }
 
   if (next) {
     return NextResponse.redirect(`${origin}${next}`)
   }
 
-  // Password recovery: the user is signed in now; send them where they can set
-  // a new password. #22 replaces this with a dedicated /auth/reset-password page.
-  if (type === 'recovery') {
-    return NextResponse.redirect(`${origin}/dashboard/settings`)
-  }
-
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) {
-    return loginWithError('link_invalid')
+    return linkFailed('link_invalid')
   }
 
   const { data: profile } = await supabase

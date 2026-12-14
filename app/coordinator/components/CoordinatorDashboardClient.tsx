@@ -424,7 +424,6 @@ export function CoordinatorDashboardClient({
     }
   }, [assign, settle])
 
-  // Shows an email draft and records once that it was shown (ST-5, ST-10).
   const handleAsk = useCallback(({ people, pages, dueAt }: AskAvailabilityInput) => {
     if (!assign) return
     const { book, rubric } = assign

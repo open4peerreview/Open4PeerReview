@@ -207,8 +207,8 @@ drop function if exists public.auto_decline_other_assignments();
 --     declining the rest;
 --   * nobody can decline a book after starting a review nobody assigned them;
 --   * a review made ahead is deleted only if nothing was written in it;
---   * the book does not go back to the coordinator while anyone has a started
---     review on it.
+--   * the book does not go back to the coordinator while someone else has a
+--     started review on it, unless every assignment of that rubric has ended.
 
 create or replace function public.apply_reviewer_decline()
   returns trigger
@@ -270,8 +270,12 @@ begin
     where document_id = new.document_id
       and declined_at is null and removed_at is null and cancelled_at is null
   ) and not exists (
-    select 1 from public.reviews
-    where document_id = new.document_id and status in ('in_progress', 'submitted')
+    -- No assignment is open here, so one for the rubric means it has ended.
+    select 1 from public.reviews rv
+    where rv.document_id = new.document_id and rv.status in ('in_progress', 'submitted')
+      and not exists (select 1 from public.document_assignments a
+                       where a.document_id = rv.document_id and a.reviewer_id = rv.reviewer_id
+                         and (a.rubric_id is null or a.rubric_id = rv.rubric_id))
   ) then
     update public.documents
     set coordinator_released_at = null

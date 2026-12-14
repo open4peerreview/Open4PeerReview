@@ -9,8 +9,8 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, RegisterInput, Result, ReviewerCandidate, ReviewerQuery,
-  SubmissionChanges,
+  AssignInput, Book, ContactLog, CycleEvent, Id, IsoDay, MyAssignment, RegisterInput, Result, ReviewerCandidate,
+  ReviewerQuery, SubmissionChanges,
 } from '@/lib/coordinator/types'
 
 function refreshed<T>(result: Result<T>): Result<T> {
@@ -18,6 +18,8 @@ function refreshed<T>(result: Result<T>): Result<T> {
     revalidatePath('/coordinator')
     revalidatePath('/dev/coordinator-dashboard')
     revalidatePath('/coordinator/review/[documentId]', 'page')
+    revalidatePath('/reviewer')
+    revalidatePath('/dev/reviewer-dashboard')
   }
   return result
 }
@@ -96,4 +98,16 @@ export async function returnReview(reviewId: Id, note: string): Promise<Result<B
 /** Parts 3, 4, 6 (ST-5, ST-10, ST-1): record that an email draft was shown. Once per draft. */
 export async function logContact(input: ContactLog): Promise<Result<null>> {
   return refreshed(await getCoordinatorApi().logContact(input))
+}
+
+// ── Reviewer (Part 7, #41, ST-7) ─────────────────────────────────────────
+
+/** Accept every waiting rubric of one book. Returns the reviewer's current work. */
+export async function acceptMyDocument(documentId: Id): Promise<Result<MyAssignment[]>> {
+  return refreshed(await getCoordinatorApi().acceptDocument(documentId))
+}
+
+/** Decline every waiting rubric of one book. The note is the reason, and is required. */
+export async function declineMyDocument(documentId: Id, note: string): Promise<Result<null>> {
+  return refreshed(await getCoordinatorApi().declineDocument(documentId, note))
 }

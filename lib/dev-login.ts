@@ -68,8 +68,3 @@ export async function getDevSeedPassword(env: Record<string, string | undefined>
     return null
   }
 }
-
-/** Same-origin relative path only, as on /login and in proxy.ts. */
-export function safeNextPath(raw: string | null): string | null {
-  return raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : null
-}

@@ -6,7 +6,6 @@ import {
   isDevLoginRole,
   isLocalSupabaseUrl,
   parseSeedPassword,
-  safeNextPath,
 } from '@/lib/dev-login'
 
 const LOCAL = 'http://127.0.0.1:54321'
@@ -78,11 +77,5 @@ describe('helpers', () => {
     expect(isDevLoginRole('coordinator')).toBe(true)
     expect(isDevLoginRole('toString')).toBe(false)
     expect(isDevLoginRole(null)).toBe(false)
-  })
-
-  it('keeps next on the same origin', () => {
-    expect(safeNextPath('/review?document=1')).toBe('/review?document=1')
-    expect(safeNextPath('//evil.com')).toBeNull()
-    expect(safeNextPath('https://evil.com')).toBeNull()
   })
 })

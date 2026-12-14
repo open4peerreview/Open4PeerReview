@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Card } from '@/components/ui/Card'
 import { Alert } from '@/components/ui/Alert'
+import { safeNextPath } from '@/lib/auth/redirects'
 import { DEV_LOGIN_ACCOUNTS, type DevLoginRole } from '@/lib/dev-login-accounts'
 
 export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
@@ -24,8 +25,7 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
 
   // Only trust a same-origin relative path (e.g. from the extension's Console
   // link bouncing through /login) — never redirect to an absolute/external URL.
-  const rawNext = searchParams.get('next')
-  const next = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : null
+  const next = safeNextPath(searchParams.get('next'))
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -145,6 +145,7 @@ export function LoginForm({ devLoginEnabled }: { devLoginEnabled: boolean }) {
     </main>
   )
 }
+
 // Local-only: rendered when the server-side guard in lib/dev-login.ts passes.
 function DevSignInRow({ next }: { next: string | null }) {
   const roles = Object.keys(DEV_LOGIN_ACCOUNTS) as DevLoginRole[]

@@ -10,8 +10,8 @@ import {
   getDevSeedPassword,
   isDevLoginEnabled,
   isDevLoginRole,
-  safeNextPath,
 } from '@/lib/dev-login'
+import { safeNextPath } from '@/lib/auth/redirects'
 
 export const dynamic = 'force-dynamic'
 

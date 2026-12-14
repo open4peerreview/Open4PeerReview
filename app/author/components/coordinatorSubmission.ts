@@ -9,3 +9,11 @@ export function authorEmailProblem(email: string): string | null {
   if (!value) return 'Author email is required.'
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? null : 'Enter a valid email.'
 }
+
+/**
+ * Who a loaded draft is submitted to. A coordinator submits to their own college
+ * and is not shown the choice, so a scope saved from the author form is ignored.
+ */
+export function draftScope(stored: string[] | null | undefined, forAuthor: boolean): SubmissionScope {
+  return !forAuthor && stored?.[0] === 'public' ? 'public' : 'organization'
+}

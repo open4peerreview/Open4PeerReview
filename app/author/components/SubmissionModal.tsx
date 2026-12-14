@@ -17,7 +17,7 @@ import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog'
 import { isValidOerUrl, isTorusUrl } from '@/lib/oer-platform'
 import { mergeChapterPages } from '@/lib/oer-toc'
 import { ChapterPicker } from '@/components/patterns/ChapterPicker'
-import { authorEmailProblem } from './coordinatorSubmission'
+import { authorEmailProblem, draftScope } from './coordinatorSubmission'
 
 type SourceTab = 'pdf' | 'openstax' | 'torus'
 
@@ -164,7 +164,7 @@ export function SubmissionModal({
       setAuthors(doc.authors ?? '')
       setThirdPartyDisclosure(doc.third_party_content_disclosure ?? '')
       setCcLicense((doc.creative_commons_license as CreativeCommonsLicense | '') ?? '')
-      setSubmissionScope((doc.submission_scope?.[0] as 'organization' | 'public') ?? 'organization')
+      setSubmissionScope(draftScope(doc.submission_scope, !!coordinator))
       setPublicReview(doc.public_review ?? null)
       setDraftDocumentId(draftId)
 

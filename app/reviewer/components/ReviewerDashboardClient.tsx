@@ -36,13 +36,15 @@ interface Props {
   source?: 'legacy' | 'contract'
   notices?: Notice[]
   error?: ApiError | null
+  /** The assignments are right, but titles, authors and progress did not load. */
+  detailsFailed?: boolean
 }
 
 /** ST-7: the one line that tells reviewers what coordinators can and cannot see. */
 const PROGRESS_NOTE = 'Coordinators can see how far along each review is (criteria rated, comments, annotations), never what you wrote.'
 
 export function ReviewerDashboardClient({
-  displayName: _displayName, activeCards, completedCards, taskCards, source = 'legacy', notices = [], error = null,
+  displayName: _displayName, activeCards, completedCards, taskCards, source = 'legacy', notices = [], error = null, detailsFailed = false,
 }: Props) {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -224,6 +226,11 @@ export function ReviewerDashboardClient({
         {/* Part 7: what the contract answered */}
         {error && (
           <Banner tone="error" className="mb-6" title="Your assignments could not be loaded">{error.message}</Banner>
+        )}
+        {detailsFailed && (
+          <Banner tone="warning" className="mb-4" title="Book details and progress could not be loaded">
+            Your assignments below are right and your work is safe. Reload the page to see titles, authors and progress.
+          </Banner>
         )}
         {notices.map(n => <Banner key={n.code + n.message} tone="warning" className="mb-4">{n.message}</Banner>)}
         {feedback.error && (

@@ -19,6 +19,12 @@ describe('reviewer card status', () => {
     expect(render({ ratedCount: 1 })).toContain('Continue review')
   })
 
+  it('still opens a submitted review that can no longer be edited', () => {
+    const html = render({ status: 'submitted', canEdit: false })
+    expect(html).toContain('View review')
+    expect(html).toContain('/review?document=doc&amp;review=rev-1')
+  })
+
   it('says Continue review when the contract reports started work', () => {
     expect(render({ started: true })).toContain('Continue review')
   })

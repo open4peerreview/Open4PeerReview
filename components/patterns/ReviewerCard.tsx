@@ -5,6 +5,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Accordion } from '@/components/ui/Accordion'
+import { Button } from '@/components/ui/Button'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { RubricTagList } from '@/components/ui/RubricTagList'
 import { Modal } from '@/components/ui/Modal'
@@ -194,7 +195,14 @@ export function ReviewerCard({
     </div>
   )
 
-  const ctaButton = locked ? (
+  // Submitted and released work stays readable; only editing has ended.
+  const readable = locked && !!activeReviewId && (activeRubric?.status === 'submitted' || activeRubric?.status === 'released')
+
+  const ctaButton = readable ? (
+    <Button variant="secondary" size="sm" asChild>
+      <Link href={reviewUrl}>View review</Link>
+    </Button>
+  ) : locked ? (
     <span
       aria-disabled="true"
       className="inline-flex items-center justify-center gap-2 rounded-md border border-border bg-surface-container px-3 py-1.5 text-label-md font-semibold text-text-muted"

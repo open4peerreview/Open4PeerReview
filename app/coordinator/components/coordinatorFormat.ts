@@ -38,6 +38,12 @@ export function formatRelative(at: IsoDateTime | null, now: Date = new Date(), e
 }
 
 /** Days until a due date; negative when overdue. */
+/** Today as a calendar day where the person is, not in UTC. */
+export function localToday(now: Date = new Date()): IsoDay {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+}
+
 export function daysUntil(day: IsoDay, now: Date = new Date()): number {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   return Math.round((parseDay(day).getTime() - today.getTime()) / 86_400_000)

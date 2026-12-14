@@ -68,7 +68,6 @@ export async function CoordinatorDashboard({ tab, book, college }: CoordinatorDa
           reviewers={dashboard.data.reviewers}
           rubrics={dashboard.data.rubrics}
           homeWork={homeWork}
-          today={new Date().toISOString().slice(0, 10)}
           domains={<MembersSection sections={['domains']} />}
         />
       }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  compensationSummary, daysUntil, formatDay, initials, pageLabel, pagesSummary,
+  compensationSummary, daysUntil, formatDay, initials, localToday, pageLabel, pagesSummary,
 } from '@/app/coordinator/components/coordinatorFormat'
 
 describe('coordinator UI format helpers', () => {
@@ -14,6 +14,11 @@ describe('coordinator UI format helpers', () => {
     expect(daysUntil('2026-12-11', now)).toBe(10)
     expect(daysUntil('2026-12-01', now)).toBe(0)
     expect(daysUntil('2026-11-29', now)).toBe(-2)
+  })
+
+  it('reads today from the local clock, also late in the evening', () => {
+    expect(localToday(new Date(2026, 11, 1, 23, 30))).toBe('2026-12-01')
+    expect(localToday(new Date(2026, 0, 5, 0, 10))).toBe('2026-01-05')
   })
 
   it('makes initials without titles', () => {

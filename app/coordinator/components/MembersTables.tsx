@@ -7,7 +7,7 @@ import { DataTable } from '@/components/ui/DataTable'
 import { Banner } from '@/components/ui/Banner'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { TrainingDateCell } from './TrainingDateCell'
-import { compensationSummary, formatDate, formatShortDay } from './coordinatorFormat'
+import { compensationSummary, formatDate, formatShortDay, localToday } from './coordinatorFormat'
 import { recordTraining } from '../contract-actions'
 
 export interface MembersTablesProps {
@@ -18,8 +18,6 @@ export interface MembersTablesProps {
   rubrics: Rubric[]
   /** listHomeReviewerWork: what this college's reviewers do for other colleges. */
   homeWork: Result<HomeReviewerWork[]>
-  /** Today, as the latest date a training can have. The backend checks it too. */
-  today: IsoDay
   /** Anything the contract does not carry, rendered below (the Submitted domains table). */
   domains?: ReactNode
 }
@@ -45,7 +43,7 @@ function TrainingPair({ hub, rubric }: { hub: IsoDay | null; rubric: IsoDay | nu
  * which book and rubric, the dates, who pays and the training. Never ratings,
  * progress or review text: the contract does not carry them for this list.
  */
-export function MembersTables({ institution, reviewers: initialReviewers, rubrics, homeWork, today, domains }: MembersTablesProps) {
+export function MembersTables({ institution, reviewers: initialReviewers, rubrics, homeWork, domains }: MembersTablesProps) {
   const router = useRouter()
   const [reviewers, setReviewers] = useState(initialReviewers)
   // A refresh or another college brings a new list, which replaces this one.
@@ -89,7 +87,7 @@ export function MembersTables({ institution, reviewers: initialReviewers, rubric
       <TrainingDateCell
         label={`${label} for ${reviewer.person.name}`}
         value={value}
-        max={today}
+        max={localToday()}
         saving={saving[key]}
         error={cellErrors[key]}
         onSave={v => { void save(reviewer, training, v) }}

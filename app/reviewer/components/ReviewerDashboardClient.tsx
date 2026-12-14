@@ -59,7 +59,7 @@ export function ReviewerDashboardClient({
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ error: ApiError | null; notices: Notice[] }>({ error: null, notices: [] })
 
-  /** Runs one answer through the contract. A lost connection is shown too, and never leaves the buttons disabled. */
+  /** Runs one answer and shows what came back. A failed save or a lost connection is shown too, and never leaves the buttons disabled. */
   const answer = async (id: string, write: () => Promise<Result<unknown>>) => {
     setPendingId(id)
     try {
@@ -84,8 +84,10 @@ export function ReviewerDashboardClient({
 
   const decline = async (id: string, note: string) => {
     if (source !== 'contract') {
-      await declineDocument(id, note)
-      return true
+      return answer(id, async () => {
+        await declineDocument(id, note)
+        return { ok: true, data: null, notices: [] }
+      })
     }
     return answer(id, () => declineMyDocument(id, note))
   }

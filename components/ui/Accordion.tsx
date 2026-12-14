@@ -15,10 +15,18 @@ interface AccordionProps {
   className?: string
   chevronClassName?: string
   rightSlot?: ReactNode
+  /** Called after the header is clicked, with the new open state. */
+  onToggle?: (open: boolean) => void
 }
 
-export function Accordion({ trigger, renderTrigger, children, defaultOpen = false, className, chevronClassName, rightSlot }: AccordionProps) {
+export function Accordion({ trigger, renderTrigger, children, defaultOpen = false, className, chevronClassName, rightSlot, onToggle }: AccordionProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen)
+
+  const toggle = () => {
+    const next = !isOpen
+    setIsOpen(next)
+    onToggle?.(next)
+  }
 
   return (
     <div className={cx(
@@ -31,7 +39,7 @@ export function Accordion({ trigger, renderTrigger, children, defaultOpen = fals
     )}>
       <div
         className="px-5 py-4 cursor-pointer"
-        onClick={() => setIsOpen(prev => !prev)}
+        onClick={toggle}
       >
         {renderTrigger ? renderTrigger(isOpen) : (
           <div className={cx('flex justify-between', rightSlot ? 'items-start' : 'items-center')}>

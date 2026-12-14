@@ -14,7 +14,11 @@ import { Button } from '@/components/ui/Button'
 import { SelectionCard } from '@/components/ui/SelectionCard'
 import { StepIndicator } from '@/components/ui/StepIndicator'
 import { ConfirmationDialog } from '@/components/ui/ConfirmationDialog'
+import { Banner } from '@/components/ui/Banner'
 import { isValidOerUrl, isTorusUrl } from '@/lib/oer-platform'
+import { mergeChapterPages } from '@/lib/oer-toc'
+import { ChapterPicker } from '@/components/patterns/ChapterPicker'
+import { authorEmailProblem, draftScope } from './coordinatorSubmission'
 
 type SourceTab = 'pdf' | 'openstax' | 'torus'
 
@@ -31,6 +35,19 @@ interface RubricOption {
   description: string | null
 }
 
+/**
+ * Coordinator mode (ST-1, #40): the same form, submitted for someone else.
+ * Authors starts empty, an Author email field is added and "Submit for Review
+ * To" is hidden (the book goes to the coordinator's own college). After the
+ * book is saved the caller names the author; if only that step fails the modal
+ * stays open, asks only for the author's email and does not save a second book.
+ * Declared here with plain types: this file queries the database itself, so it
+ * must not import the coordinator contract (tests/coordinator, boundary).
+ */
+export interface CoordinatorSubmission {
+  onSubmitted: (documentId: string, authorEmail: string) => Promise<{ ok: true } | { ok: false; message: string; field?: string }>
+}
+
 interface Props {
   isOpen: boolean
   onClose: () => void
@@ -40,6 +57,8 @@ interface Props {
   authorInstitution?: string | null
   /** When provided, load this draft and pre-fill the wizard on open. */
   documentId?: string
+  /** Submit on an author's behalf. Without it the form behaves as it always has. */
+  coordinator?: CoordinatorSubmission
 }
 
 function cx(...parts: (string | false | null | undefined)[]) {
@@ -54,6 +73,7 @@ export function SubmissionModal({
   displayName,
   authorInstitution,
   documentId,
+  coordinator,
 }: Props) {
   // Navigation state
   const [step, setStep] = useState(1)
@@ -64,6 +84,10 @@ export function SubmissionModal({
   const [sourceTab, setSourceTab] = useState<SourceTab>('pdf')
   const [title, setTitle] = useState('')
   const [authors, setAuthors] = useState(displayName)
+  // Coordinator mode only
+  const [authorEmail, setAuthorEmail] = useState('')
+  const [authorEmailError, setAuthorEmailError] = useState<string | null>(null)
+  const [submittedDocumentId, setSubmittedDocumentId] = useState<string | null>(null)
   const [subjectMatter, setSubjectMatter] = useState('')
   const [customSubject, setCustomSubject] = useState('')
   const [ccLicense, setCcLicense] = useState<CreativeCommonsLicense | ''>('')
@@ -89,6 +113,10 @@ export function SubmissionModal({
   const isOther = subjectMatter === OTHER_SENTINEL
   const finalSubjectMatter = isOther ? customSubject.trim() : subjectMatter
 
+  // The book is saved and only naming its author failed. The form is closed for
+  // good then: the saved book would not pick up any further change.
+  const onlyAuthorLeft = !!coordinator && submittedDocumentId !== null
+
   function touch() {
     if (!touched) setTouched(true)
   }
@@ -103,6 +131,9 @@ export function SubmissionModal({
     setSourceTab('pdf')
     setTitle('')
     setAuthors(displayName)
+    setAuthorEmail('')
+    setAuthorEmailError(null)
+    setSubmittedDocumentId(null)
     setSubjectMatter('')
     setCustomSubject('')
     setCcLicense('')
@@ -138,7 +169,7 @@ export function SubmissionModal({
       setAuthors(doc.authors ?? '')
       setThirdPartyDisclosure(doc.third_party_content_disclosure ?? '')
       setCcLicense((doc.creative_commons_license as CreativeCommonsLicense | '') ?? '')
-      setSubmissionScope((doc.submission_scope?.[0] as 'organization' | 'public') ?? 'organization')
+      setSubmissionScope(draftScope(doc.submission_scope, !!coordinator))
       setPublicReview(doc.public_review ?? null)
       setDraftDocumentId(draftId)
 
@@ -156,6 +187,7 @@ export function SubmissionModal({
         .filter((id: string | undefined): id is string => !!id)
       setSelectedRubrics(new Set(rubricIds))
 
+      // A draft does not keep the author's email, so a coordinator starts where it is asked.
       if (doc.file_type === 'pdf') {
         setSourceTab('pdf')
         setFile(null)
@@ -164,11 +196,11 @@ export function SubmissionModal({
         setSourceTab('torus')
         setTorusUrl(doc.source_url ?? '')
         setTorusCourseAccessCode((doc as { course_access_code?: string | null }).course_access_code ?? '')
-        setStep(rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
+        setStep(coordinator ? 1 : rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
       } else {
         setSourceTab('openstax')
         setOpenstaxUrl(doc.source_url ?? doc.file_url ?? '')
-        setStep(rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
+        setStep(coordinator ? 1 : rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
       }
     }
     loadDraft()
@@ -176,7 +208,7 @@ export function SubmissionModal({
   }, [isOpen, documentId])
 
   function handleCloseAttempt() {
-    if (touched) {
+    if (touched || onlyAuthorLeft) {
       setShowConfirmDialog(true)
     } else {
       onClose()
@@ -293,9 +325,17 @@ export function SubmissionModal({
 
   // ── Step validation ───────────────────────────────────────────────────────
 
+  /** Coordinator mode: the email must be usable before anything is saved. */
+  function checkAuthorEmail(): boolean {
+    const problem = coordinator ? authorEmailProblem(authorEmail) : null
+    if (problem) { setAuthorEmailError(problem); setError(problem) }
+    return problem === null
+  }
+
   function handleContinueStep1() {
     if (!title.trim())                    { setError('Resource title is required.'); return }
     if (!authors.trim())                  { setError('Author(s) is required.'); return }
+    if (!checkAuthorEmail())              return
     if (!subjectMatter)                   { setError('Subject area is required.'); return }
     if (isOther && !customSubject.trim()) { setError('Please enter a subject area.'); return }
     if (sourceTab === 'pdf') {
@@ -353,21 +393,21 @@ export function SubmissionModal({
 
   // ── Submission — logic preserved exactly from UploadDocumentForm ──────────
 
-  async function handleSubmit() {
-    setError(null)
-    setLoading(true)
-    try {
-      if (sourceTab === 'pdf') {
-        const doc = await uploadDocument(
-          supabase, file!, title.trim(), 'pdf', authors.trim(), finalSubjectMatter,
-          ccLicense as CreativeCommonsLicense, thirdPartyDisclosure.trim() || null,
-          [submissionScope], false, false, publicReview ?? false,
-        )
-        if (selectedRubrics.size > 0) {
-          await assignRubrics(supabase, doc.id, Array.from(selectedRubrics))
-        }
-      } else if (sourceTab === 'torus') {
-        await submitTorusLink(supabase, {
+  /** Saves the submission the way it always has and returns the new document's id. */
+  async function saveSubmission(): Promise<string> {
+    if (sourceTab === 'pdf') {
+      const doc = await uploadDocument(
+        supabase, file!, title.trim(), 'pdf', authors.trim(), finalSubjectMatter,
+        ccLicense as CreativeCommonsLicense, thirdPartyDisclosure.trim() || null,
+        [submissionScope], false, false, publicReview ?? false,
+      )
+      if (selectedRubrics.size > 0) {
+        await assignRubrics(supabase, doc.id, Array.from(selectedRubrics))
+      }
+      return doc.id
+    }
+    if (sourceTab === 'torus') {
+      const doc = await submitTorusLink(supabase, {
           url: torusUrl.trim(),
           title: title.trim(),
           authors: authors.trim(),
@@ -381,26 +421,46 @@ export function SubmissionModal({
           coordinatorUpload: false,
           publicReview: publicReview ?? false,
         })
-      } else {
-        const res = await fetch('/api/snapshot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url: openstaxUrl.trim(),
-            title: title.trim(),
-            authors: authors.trim(),
-            subjectMatter: finalSubjectMatter,
-            ccLicense,
-            thirdPartyDisclosure: thirdPartyDisclosure.trim() || undefined,
-            rubricIds: Array.from(selectedRubrics),
-            submissionScope: [submissionScope],
-            publicReview,
-            additionalPageUrls: additionalPageUrls.filter(u => u.trim()).map(u => u.trim()),
-          }),
-        })
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}))
-          throw new Error(body.error ?? 'Failed to fetch OER content.')
+      return doc.id
+    }
+    const res = await fetch('/api/snapshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: openstaxUrl.trim(),
+        title: title.trim(),
+        authors: authors.trim(),
+        subjectMatter: finalSubjectMatter,
+        ccLicense,
+        thirdPartyDisclosure: thirdPartyDisclosure.trim() || undefined,
+        rubricIds: Array.from(selectedRubrics),
+        submissionScope: [submissionScope],
+        publicReview,
+        additionalPageUrls: additionalPageUrls.filter(u => u.trim()).map(u => u.trim()),
+      }),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.error ?? 'Failed to fetch OER content.')
+    return body.documentId as string
+  }
+
+  async function handleSubmit() {
+    setError(null)
+    if (!checkAuthorEmail()) { if (!onlyAuthorLeft) setStep(1); return }
+    setLoading(true)
+    try {
+      // Coordinator mode keeps the saved id, so a failed second step never saves twice.
+      let savedId = submittedDocumentId
+      if (!savedId) {
+        savedId = await saveSubmission()
+        if (coordinator) setSubmittedDocumentId(savedId)
+      }
+      if (coordinator) {
+        const result = await coordinator.onSubmitted(savedId, authorEmail.trim())
+        if (!result.ok) {
+          if (result.field === 'authorEmail') setAuthorEmailError(result.message)
+          setError(result.message)
+          return
         }
       }
       router.refresh()
@@ -433,6 +493,19 @@ export function SubmissionModal({
         disabled={loading}
         helperText="Separate multiple authors with commas"
       />
+
+      {coordinator && (
+        <Input
+          label="Author email"
+          type="email"
+          placeholder="author@college.edu"
+          value={authorEmail}
+          onChange={e => { setAuthorEmail(e.target.value); if (authorEmailError) { setAuthorEmailError(null); setError(null) } touch() }}
+          disabled={loading}
+          error={authorEmailError ?? undefined}
+          helperText="Receives the report. An invite is sent if they have no account yet."
+        />
+      )}
 
       <Select
         label="Subject Area"
@@ -554,6 +627,16 @@ export function SubmissionModal({
             onChange={e => { setOpenstaxUrl(e.target.value); touch() }}
             disabled={loading}
           />
+          <ChapterPicker
+            url={openstaxUrl}
+            disabled={loading}
+            onAdd={urls => {
+              const { mainUrl, extraUrls } = mergeChapterPages(additionalPageUrls, urls)
+              setOpenstaxUrl(mainUrl)
+              setAdditionalPageUrls(extraUrls)
+              touch()
+            }}
+          />
           {additionalPageUrls.map((pageUrl, i) => (
             <div key={i} className="flex items-end gap-2">
               <Input
@@ -618,8 +701,8 @@ export function SubmissionModal({
         </div>
       )}
 
-      {/* Submit for Review To */}
-      <div>
+      {/* Submit for Review To: not in coordinator mode, where the book goes to the coordinator's college */}
+      {!coordinator && <div>
         <p className="text-label-md font-label font-semibold uppercase tracking-wide text-text-secondary mb-4">
           Submit for Review To
         </p>
@@ -641,7 +724,7 @@ export function SubmissionModal({
             description="Visible to all eligible reviewers"
           />
         </div>
-      </div>
+      </div>}
 
       <Textarea
         label="Third-Party Content Disclosure"
@@ -727,6 +810,7 @@ export function SubmissionModal({
   const reviewRows = [
     { label: 'Title',         value: title || '—' },
     { label: 'Author(s)',     value: authors || '—' },
+    ...(coordinator ? [{ label: 'Author email', value: authorEmail.trim() || '—' }] : []),
     { label: 'Subject Area',  value: isOther ? (customSubject || '—') : ((EXPERT_DOMAIN_LABELS[subjectMatter as ExpertDomain] ?? subjectMatter) || '—') },
     { label: 'Resource Type', value: sourceTab === 'pdf' ? `PDF — ${file?.name ?? ''}` : sourceTab === 'torus' ? `OLI Torus — ${torusUrl}` : `OER URL — ${openstaxUrl}` },
     ...(sourceTab === 'torus' && torusCourseAccessCode.trim()
@@ -735,7 +819,7 @@ export function SubmissionModal({
     ...(sourceTab === 'openstax' && additionalPageUrls.filter(u => u.trim()).length > 0
       ? [{ label: 'Additional Pages', value: `${additionalPageUrls.filter(u => u.trim()).length} additional page(s)` }]
       : []),
-    { label: 'Submit to',     value: submissionScope === 'organization' ? 'My Organization' : 'Public Pool' },
+    { label: 'Submit to',     value: coordinator ? (authorInstitution || 'My Organization') : submissionScope === 'organization' ? 'My Organization' : 'Public Pool' },
     { label: 'Rubrics',       value: selectedRubricNames.join(', ') || '—' },
     { label: 'License',       value: ccLicense ? CC_LICENSE_LABELS[ccLicense as CreativeCommonsLicense] : '—' },
     { label: 'Visibility',    value: publicReview ? 'Public' : 'Private' },
@@ -807,7 +891,32 @@ export function SubmissionModal({
     </div>
   )
 
+  const authorLeftContent = (
+    <div className="space-y-5">
+      <Banner tone="warning" title={`“${title.trim()}” is saved, but its author is not set yet`}>
+        Its details can be edited from the dashboard once the author is set.
+      </Banner>
+      <Input
+        label="Author email"
+        type="email"
+        value={authorEmail}
+        onChange={e => { setAuthorEmail(e.target.value); setAuthorEmailError(null); setError(null) }}
+        disabled={loading}
+        error={authorEmailError ?? undefined}
+        helperText="Receives the report. An invite is sent if they have no account yet."
+      />
+      {error && !authorEmailError && <Banner tone="error">{error}</Banner>}
+    </div>
+  )
+
   // ── Footer ────────────────────────────────────────────────────────────────
+
+  const authorLeftFooter = (
+    <div className="shrink-0 flex items-center justify-end gap-3 px-6 py-4 border-t border-[var(--color-border)] bg-[var(--color-surface-card)]">
+      <Button variant="secondary" size="md" onClick={handleCloseAttempt} disabled={loading}>Close</Button>
+      <Button variant="primary" size="md" loading={loading} onClick={handleSubmit}>Set author</Button>
+    </div>
+  )
 
   const footer = (
     <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-t border-[var(--color-border)] bg-[var(--color-surface-card)]">
@@ -870,7 +979,7 @@ export function SubmissionModal({
               <div className="flex items-start justify-between gap-4 mb-5">
                 <div>
                   <p className="text-label-sm font-label font-semibold uppercase tracking-widest text-text-secondary mb-1">
-                    Submit for Certification
+                    {coordinator ? 'Submit for an author' : 'Submit for Certification'}
                   </p>
                   <h2 className="font-heading text-title-lg text-text-primary leading-snug">
                     New Resource Submission
@@ -887,19 +996,23 @@ export function SubmissionModal({
                   </svg>
                 </button>
               </div>
-              <StepIndicator steps={STEPS} currentStep={step} />
+              {!onlyAuthorLeft && <StepIndicator steps={STEPS} currentStep={step} />}
             </div>
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-6 py-6">
-              {step === 1 && step1Content}
-              {step === 2 && step2Content}
-              {step === 3 && step3Content}
-              {step === 4 && step4Content}
-              {step === 5 && step5Content}
+              {onlyAuthorLeft ? authorLeftContent : (
+                <>
+                  {step === 1 && step1Content}
+                  {step === 2 && step2Content}
+                  {step === 3 && step3Content}
+                  {step === 4 && step4Content}
+                  {step === 5 && step5Content}
+                </>
+              )}
             </div>
 
-            {footer}
+            {onlyAuthorLeft ? authorLeftFooter : footer}
 
           </div>
         </ModalContent>
@@ -908,16 +1021,17 @@ export function SubmissionModal({
       <ConfirmationDialog
         isOpen={showConfirmDialog}
         onClose={() => setShowConfirmDialog(false)}
-        title="Exit submission?"
-        message="Do you want to save your progress before exiting?"
-        confirmLabel="Save as draft"
-        discardLabel="Discard"
+        title={onlyAuthorLeft ? 'Leave without setting the author?' : 'Exit submission?'}
+        message={onlyAuthorLeft ? 'The book is already saved, with you as its author.' : 'Do you want to save your progress before exiting?'}
+        confirmLabel={onlyAuthorLeft ? 'Go back' : 'Save as draft'}
+        discardLabel={onlyAuthorLeft ? 'Leave' : 'Discard'}
         onConfirm={() => {
           setShowConfirmDialog(false)
-          handleSaveAsDraft()
+          if (!onlyAuthorLeft) handleSaveAsDraft()
         }}
         onDiscard={() => {
           setShowConfirmDialog(false)
+          if (onlyAuthorLeft) router.refresh()
           resetAll()
           onClose()
         }}

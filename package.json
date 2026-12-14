@@ -11,6 +11,7 @@
     "typecheck:ext": "tsc --noEmit -p extension/tsconfig.json",
     "build:ext": "node extension/build.mjs",
     "build:ext:dev": "cross-env OERHUB_ENV=dev node extension/build.mjs",
+    "build:ext:staging": "cross-env OERHUB_ENV=staging node extension/build.mjs",
     "watch:ext": "node --watch extension/build.mjs",
     "watch:ext:dev": "cross-env OERHUB_ENV=dev node --watch extension/build.mjs",
     "package:ext": "node extension/build.mjs && node extension/package.mjs",
@@ -20,8 +21,7 @@
     "@google/generative-ai": "^0.24.1",
     "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.103.0",
-    "next": "16.2.3",
-    "pdfjs-dist": "^5.6.205",
+    "next": "16.4.6",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-pdf": "^10.4.1"
@@ -40,6 +40,11 @@
     "supabase": "^3.1.0",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "readdir-glob": {
+      "minimatch": "^11.0.1"
+    }
   }
 }

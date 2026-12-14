@@ -4,14 +4,15 @@ import type { Dashboard, Result } from '@/lib/coordinator/types'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { Banner } from '@/components/ui/Banner'
 import { Button } from '@/components/ui/Button'
-import { ReviewDecisionClient } from './ReviewDecisionClient'
+import { ReviewDecisionClient, type ContentStatus } from './ReviewDecisionClient'
 import { findReview } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book, rubric and reviewer come from the contract (getDashboard, called by
 // the page on the server). The review's ratings and comments are not part of
 // the contract; the real page loads them from the review service and passes
-// them in as `content`. Without content (sample data) the decision still works.
+// them in as `content`. On sample data there is no content and the decision
+// still works; when loading fails, it does not (see ContentStatus).
 
 type ReportProps = ComponentProps<typeof ReportFeedbackView>
 
@@ -32,6 +33,7 @@ export interface CoordinatorReviewScreenProps {
   /** The dashboard this page was opened from: /coordinator or the dev preview. */
   dashboardPath: string
   content: ReviewContent | null
+  contentStatus: ContentStatus
 }
 
 function Message({ title, children, backHref }: { title: string; children: React.ReactNode; backHref: string }) {
@@ -47,7 +49,7 @@ function Message({ title, children, backHref }: { title: string; children: React
   )
 }
 
-export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assignmentId, tab, college, dashboardPath, content }: CoordinatorReviewScreenProps) {
+export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assignmentId, tab, college, dashboardPath, content, contentStatus }: CoordinatorReviewScreenProps) {
   const back = new URLSearchParams()
   back.set('tab', tab ?? 'need-approval')
   back.set('book', documentId)
@@ -100,7 +102,7 @@ export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assig
               book={book}
               rubric={rubric}
               assignment={assignment}
-              contentAvailable={report.reviews.length > 0}
+              contentStatus={contentStatus}
             />
           }
         />

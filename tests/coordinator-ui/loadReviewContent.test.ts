@@ -19,3 +19,14 @@ describe('loading one review', () => {
     expect(content?.reviews.map(r => r.id)).toEqual(['r1'])
   })
 })
+
+describe('when the review cannot be loaded', () => {
+  it('reports a failure, both on an error and when the review is missing', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(getDocumentFeedback).mockRejectedValueOnce(new Error('timeout'))
+    expect(await loadReviewContent(supabase, 'doc', 'r1')).toBeNull()
+    vi.mocked(getDocumentFeedback).mockResolvedValueOnce(feedback())
+    expect(await loadReviewContent(supabase, 'doc', 'not-there')).toBeNull()
+    log.mockRestore()
+  })
+})

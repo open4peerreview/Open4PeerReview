@@ -91,6 +91,7 @@ export default async function CoordinatorReviewPage({
   const assignmentId = first(query.assignment) ?? null
   const found = dashboard.ok ? findReview(dashboard.data.books, documentId, reviewId, assignmentId) : null
   const readable = found ? readableReviewId(found.assignment) : null
+  const content = readable ? await loadReviewContent(supabase, documentId, readable) : null
   return (
     <CoordinatorReviewScreen
       dashboard={dashboard}
@@ -100,7 +101,8 @@ export default async function CoordinatorReviewPage({
       tab={first(query.tab) ?? null}
       college={college}
       dashboardPath="/coordinator"
-      content={readable ? await loadReviewContent(supabase, documentId, readable) : null}
+      content={content}
+      contentStatus={!readable ? 'withheld' : content ? 'ready' : 'failed'}
     />
   )
 }

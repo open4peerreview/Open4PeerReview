@@ -113,6 +113,10 @@ The pattern used across the schema:
   to, e.g. `auth.uid() = user_id` (or `= reviewer_id` / `= author_id`).
 - **Parent-ownership scoping** — child rows (scores, comments, annotations,
   messages) are gated by an `EXISTS` subquery up to the owning parent row.
+- **Author access to feedback** — an author reads `review_scores` and
+  `score_comments` on their own document once the reviewer has submitted that
+  rubric and, for a document sent to a college, the coordinator has approved the
+  review. Keep the two policies (`*_select_document_author`) the same.
 - **Role-based scoping** — coordinators/admins get broader access via the
   `current_user_role()` helper.
 

@@ -341,7 +341,7 @@ export function ReviewerDashboardClient({
                         setAcceptConfirm({ id: card.id, publicReview: card.publicReview ?? false })
                       }}
                       onDecline={async (id, declineNote) => {
-                        if (!(await decline(id, declineNote))) return
+                        if (!(await decline(id, declineNote))) return false
                         router.refresh()
                         setConfirmModal('declined')
                       }}

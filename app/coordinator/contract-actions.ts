@@ -9,7 +9,7 @@
 import { revalidatePath } from 'next/cache'
 import { getCoordinatorApi } from '@/lib/coordinator'
 import type {
-  AssignInput, Book, ContactLog, CycleEvent, HomeReviewerWork, Id, InstitutionReviewer, IsoDay, MyAssignment,
+  AssignInput, Book, ContactLog, CycleEvent, Id, InstitutionReviewer, IsoDay, MyAssignment,
   RegisterInput, Result, ReviewerCandidate, ReviewerQuery, SubmissionChanges, TrainingInput,
 } from '@/lib/coordinator/types'
 
@@ -101,11 +101,6 @@ export async function logContact(input: ContactLog): Promise<Result<null>> {
 }
 
 // ── Members (Part 8, #42, ST-16, ST-18) ──────────────────────────────────
-
-/** Work this college's reviewers do for other colleges. Read when the Members page opens. */
-export async function loadHomeReviewerWork(institutionId?: Id): Promise<Result<HomeReviewerWork[]>> {
-  return getCoordinatorApi().listHomeReviewerWork(institutionId)
-}
 
 /** A training date, today or earlier, or null to clear it. Display only; never blocks an assignment. */
 export async function recordTraining(input: TrainingInput): Promise<Result<InstitutionReviewer>> {

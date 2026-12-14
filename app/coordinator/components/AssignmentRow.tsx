@@ -88,7 +88,10 @@ export function AssignmentRow({
   assignment: a, managingInstitution, bookPageCount, onAction, busyAction = null, readOnly = false, available, now, className,
 }: AssignmentRowProps) {
   const ended = ['declined', 'removed', 'cancelled'].includes(a.state)
-  const actions = readOnly ? [] : ACTIONS_BY_STATE[a.state].filter(x => !available || available.includes(x))
+  // A closed book keeps no actions, but reading a released report is not one (ST-12).
+  const actions = ACTIONS_BY_STATE[a.state]
+    .filter(x => !available || available.includes(x))
+    .filter(x => !readOnly || (x === 'review' && a.state === 'released'))
   const [primary, secondary, ...more] = actions
   const otherCollege = a.creditInstitution === null || a.creditInstitution.id !== managingInstitution.id
   const noAccount = a.reviewer.userId === null

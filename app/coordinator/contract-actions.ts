@@ -16,6 +16,7 @@ function refreshed<T>(result: Result<T>): Result<T> {
   if (result.ok) {
     revalidatePath('/coordinator')
     revalidatePath('/dev/coordinator-dashboard')
+    revalidatePath('/coordinator/review/[documentId]', 'page')
   }
   return result
 }
@@ -70,6 +71,16 @@ export async function reassignReviewer(
  */
 export async function closeCycle(documentId: Id, options?: { cancelOpenWork: boolean }): Promise<Result<Book>> {
   return refreshed(await getCoordinatorApi().closeCycle(documentId, options))
+}
+
+/** Part 5 (ST-11): release one submitted review to the author. */
+export async function approveReview(reviewId: Id): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().approveReview(reviewId))
+}
+
+/** Part 5 (ST-11): send one submitted review back to its reviewer. The note is required. */
+export async function returnReview(reviewId: Id, note: string): Promise<Result<Book>> {
+  return refreshed(await getCoordinatorApi().returnReview(reviewId, note))
 }
 
 /** Parts 3, 4, 6 (ST-5, ST-10, ST-1): record that an email draft was shown. Once per draft. */

@@ -1,10 +1,11 @@
 import { Suspense, type ComponentProps } from 'react'
 import Link from 'next/link'
-import type { Assignment, Book, BookRubric, Dashboard, Result } from '@/lib/coordinator/types'
+import type { Dashboard, Result } from '@/lib/coordinator/types'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { Banner } from '@/components/ui/Banner'
 import { Button } from '@/components/ui/Button'
 import { ReviewDecisionClient } from './ReviewDecisionClient'
+import { findReview } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book, rubric and reviewer come from the contract (getDashboard, called by
@@ -20,7 +21,7 @@ export type ReviewContent = Pick<ReportProps, 'document' | 'reviews' | 'allRubri
 export interface CoordinatorReviewScreenProps {
   dashboard: Result<Dashboard>
   documentId: string
-  /** `?review=`: which review the decision applies to. */
+  /** `?review=`: finds the work when there is no `?assignment=`. */
   reviewId: string | null
   /** `?assignment=`: the same work, findable after a return has taken the reviewId away. */
   assignmentId: string | null
@@ -31,19 +32,6 @@ export interface CoordinatorReviewScreenProps {
   /** The dashboard this page was opened from: /coordinator or the dev preview. */
   dashboardPath: string
   content: ReviewContent | null
-}
-
-interface Found { book: Book; rubric: BookRubric; assignment: Assignment }
-
-function findReview(books: Book[], documentId: string, reviewId: string | null, assignmentId: string | null): Found | null {
-  const book = books.find(b => b.id === documentId)
-  if (!book) return null
-  for (const rubric of book.rubrics) {
-    const assignment = [...rubric.assignments, ...rubric.pastAssignments]
-      .find(a => (assignmentId !== null && a.assignmentId === assignmentId) || (reviewId !== null && a.reviewId === reviewId))
-    if (assignment) return { book, rubric, assignment }
-  }
-  return null
 }
 
 function Message({ title, children, backHref }: { title: string; children: React.ReactNode; backHref: string }) {
@@ -112,7 +100,6 @@ export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assig
               book={book}
               rubric={rubric}
               assignment={assignment}
-              reviewId={reviewId ?? assignment.reviewId ?? ''}
               contentAvailable={report.reviews.length > 0}
             />
           }

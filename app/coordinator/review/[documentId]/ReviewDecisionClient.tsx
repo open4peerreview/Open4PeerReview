@@ -13,8 +13,6 @@ export interface ReviewDecisionClientProps {
   book: Book
   rubric: BookRubric
   assignment: Assignment
-  /** `?review=` from the URL: the review the decision applies to. */
-  reviewId: string
   /** Whether the ratings and comments are shown below. False on sample data. */
   contentAvailable: boolean
 }
@@ -35,7 +33,7 @@ function sameAssignment(book: Book, assignmentId: string): { rubric: BookRubric;
  * is needed (a returned review has no `reviewId` any more and could not be
  * found again by this URL). A closed book is readable with no actions.
  */
-export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric, assignment: initialAssignment, reviewId, contentAvailable }: ReviewDecisionClientProps) {
+export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric, assignment: initialAssignment, contentAvailable }: ReviewDecisionClientProps) {
   const [decided, setDecided] = useState<{ book: Book; notices: Notice[] } | null>(null)
 
   const found = decided ? sameAssignment(decided.book, initialAssignment.assignmentId) : null
@@ -44,6 +42,8 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
   const a = found?.assignment ?? initialAssignment
   const name = a.reviewer.name
   const closed = book.closedAt !== null
+  // Always the review of the work on screen, never an id from the URL.
+  const reviewId = a.reviewId
 
   const run = async (write: () => ReturnType<typeof approveReview>) => {
     const result = await write()
@@ -52,7 +52,7 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
   }
 
   let decision: React.ReactNode
-  if (a.state === 'submitted' && !closed) {
+  if (a.state === 'submitted' && reviewId && !closed) {
     decision = (
       <CoordinatorDecisionBar
         approval="pending"

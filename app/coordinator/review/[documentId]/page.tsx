@@ -6,6 +6,7 @@ import { getCoordinatorApi } from '@/lib/coordinator'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { CoordinatorDecisionClient } from './CoordinatorDecisionClient'
 import { CoordinatorReviewScreen, type ReviewContent } from './CoordinatorReviewScreen'
+import { findReview } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book and the reviewer come from getCoordinatorApi(), called here on the
@@ -104,16 +105,18 @@ export default async function CoordinatorReviewPage({
   }
 
   const reviewId = first(query.review) ?? null
+  const assignmentId = first(query.assignment) ?? null
+  const found = dashboard.ok ? findReview(dashboard.data.books, documentId, reviewId, assignmentId) : null
   return (
     <CoordinatorReviewScreen
       dashboard={dashboard}
       documentId={documentId}
       reviewId={reviewId}
-      assignmentId={first(query.assignment) ?? null}
+      assignmentId={assignmentId}
       tab={first(query.tab) ?? null}
       college={college}
       dashboardPath="/coordinator"
-      content={await loadContent(supabase, documentId, reviewId)}
+      content={found ? await loadContent(supabase, documentId, found.assignment.reviewId) : null}
     />
   )
 }

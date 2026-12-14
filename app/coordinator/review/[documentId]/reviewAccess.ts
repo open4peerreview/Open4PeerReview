@@ -1,0 +1,20 @@
+import type { Assignment, Book, BookRubric } from '@/lib/coordinator/types'
+
+// Which work the screening page (ST-11) shows, decided only from the books the
+// contract returned, so a link can never reach a book this person does not manage.
+
+export interface FoundReview { book: Book; rubric: BookRubric; assignment: Assignment }
+
+/**
+ * The work a link points at. The assignment id wins: it stays the same after a
+ * return, while the review id in an old link may belong to something else.
+ */
+export function findReview(books: Book[], documentId: string, reviewId: string | null, assignmentId: string | null): FoundReview | null {
+  const book = books.find(b => b.id === documentId)
+  if (!book) return null
+  const all = book.rubrics.flatMap(rubric =>
+    [...rubric.assignments, ...rubric.pastAssignments].map(assignment => ({ book, rubric, assignment })))
+  return (assignmentId !== null && all.find(f => f.assignment.assignmentId === assignmentId))
+    || (reviewId !== null && all.find(f => f.assignment.reviewId === reviewId))
+    || null
+}

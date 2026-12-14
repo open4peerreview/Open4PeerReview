@@ -38,6 +38,7 @@ export default async function CoordinatorReviewPreviewPage({
       college={college}
       dashboardPath="/dev/coordinator-dashboard"
       content={null}
+      contentStatus="sample"
     />
   )
 }

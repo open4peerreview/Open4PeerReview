@@ -1,22 +1,31 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
 import type { Assignment, Book, BookRubric, Notice } from '@/lib/coordinator/types'
 import { CoordinatorDecisionBar } from '@/components/ui/CoordinatorDecisionBar'
 import { AssignmentStateBadge } from '@/components/ui/AssignmentStateBadge'
 import { Banner } from '@/components/ui/Banner'
+import { Button } from '@/components/ui/Button'
 import { approveReview, returnReview } from '@/app/coordinator/contract-actions'
 import { ReviewProgress } from '@/app/coordinator/components/ReviewProgress'
 import { formatDate, pagesSummary } from '@/app/coordinator/components/coordinatorFormat'
+import { nothingToDecide } from './reviewAccess'
+
+/**
+ * Whether the ratings and comments are shown below.
+ * - ready: they are.
+ * - failed: they should be, but did not load. No decision until they do.
+ * - withheld: the review is not submitted or released, so it may not be read.
+ * - sample: the dev preview, which has no stored reviews; deciding still works.
+ */
+export type ContentStatus = 'ready' | 'failed' | 'withheld' | 'sample'
 
 export interface ReviewDecisionClientProps {
   book: Book
   rubric: BookRubric
   assignment: Assignment
-  /** `?review=` from the URL: the review the decision applies to. */
-  reviewId: string
-  /** Whether the ratings and comments are shown below. False on sample data. */
-  contentAvailable: boolean
+  contentStatus: ContentStatus
 }
 
 /** The same assignment in the book a write returned, so the outcome is shown from the backend's answer. */
@@ -35,7 +44,9 @@ function sameAssignment(book: Book, assignmentId: string): { rubric: BookRubric;
  * is needed (a returned review has no `reviewId` any more and could not be
  * found again by this URL). A closed book is readable with no actions.
  */
-export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric, assignment: initialAssignment, reviewId, contentAvailable }: ReviewDecisionClientProps) {
+export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric, assignment: initialAssignment, contentStatus }: ReviewDecisionClientProps) {
+  const router = useRouter()
+  const [retrying, startRetry] = useTransition()
   const [decided, setDecided] = useState<{ book: Book; notices: Notice[] } | null>(null)
 
   const found = decided ? sameAssignment(decided.book, initialAssignment.assignmentId) : null
@@ -44,6 +55,8 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
   const a = found?.assignment ?? initialAssignment
   const name = a.reviewer.name
   const closed = book.closedAt !== null
+  // Always the review of the work on screen, never an id from the URL.
+  const reviewId = a.reviewId
 
   const run = async (write: () => ReturnType<typeof approveReview>) => {
     const result = await write()
@@ -51,8 +64,13 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
     setDecided({ book: result.data, notices: result.notices })
   }
 
+  const undecided = a.state === 'submitted' && reviewId !== null && !closed
+
   let decision: React.ReactNode
-  if (a.state === 'submitted' && !closed) {
+  if (undecided && contentStatus === 'failed') {
+    // Nobody releases a review they could not read; the banner below says so.
+    decision = null
+  } else if (undecided) {
     decision = (
       <CoordinatorDecisionBar
         approval="pending"
@@ -72,7 +90,7 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
   } else {
     decision = (
       <Banner tone="neutral">
-        {name}’s work on this rubric was {a.state} on {formatDate(a.timeline.endedAt)}. There is nothing to decide.
+        {nothingToDecide(a)}
       </Banner>
     )
   }
@@ -92,9 +110,9 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
           {' · '}{pagesSummary(a.pages, book.pages.length)}
         </p>
         <ReviewProgress progress={a.progress} className="mt-3" />
-        {!contentAvailable && (
+        {contentStatus === 'sample' && (
           <p className="mt-3 text-body-sm text-text-muted">
-            The ratings and comments appear here once the review service is connected. The numbers above come from the dashboard.
+            Sample data has no ratings or comments to show. The numbers above come from the dashboard.
           </p>
         )}
       </section>
@@ -102,6 +120,16 @@ export function ReviewDecisionClient({ book: initialBook, rubric: initialRubric,
       {closed && (
         <Banner tone="neutral" title={`This cycle closed on ${formatDate(book.closedAt)}`}>
           The book is read only. Released reviews stay visible to the author.
+        </Banner>
+      )}
+
+      {contentStatus === 'failed' && (
+        <Banner
+          tone="error"
+          title="The ratings and comments could not be loaded"
+          action={<Button size="sm" variant="secondary" loading={retrying} onClick={() => startRetry(() => router.refresh())}>Try again</Button>}
+        >
+          {undecided ? 'You can release the review or send it back once you can read it here.' : 'The decision below is not affected.'}
         </Banner>
       )}
 

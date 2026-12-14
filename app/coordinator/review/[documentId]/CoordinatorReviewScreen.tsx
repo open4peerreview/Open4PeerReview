@@ -1,16 +1,18 @@
 import { Suspense, type ComponentProps } from 'react'
 import Link from 'next/link'
-import type { Assignment, Book, BookRubric, Dashboard, Result } from '@/lib/coordinator/types'
+import type { Dashboard, Result } from '@/lib/coordinator/types'
 import { ReportFeedbackView } from '@/app/author/feedback/[documentId]/ReportFeedbackView'
 import { Banner } from '@/components/ui/Banner'
 import { Button } from '@/components/ui/Button'
-import { ReviewDecisionClient } from './ReviewDecisionClient'
+import { ReviewDecisionClient, type ContentStatus } from './ReviewDecisionClient'
+import { findReview } from './reviewAccess'
 
 // Coordinator Dashboard R1, Part 5 (#39, ST-11): screen one review.
 // The book, rubric and reviewer come from the contract (getDashboard, called by
 // the page on the server). The review's ratings and comments are not part of
 // the contract; the real page loads them from the review service and passes
-// them in as `content`. Without content (sample data) the decision still works.
+// them in as `content`. On sample data there is no content and the decision
+// still works; when loading fails, it does not (see ContentStatus).
 
 type ReportProps = ComponentProps<typeof ReportFeedbackView>
 
@@ -20,7 +22,7 @@ export type ReviewContent = Pick<ReportProps, 'document' | 'reviews' | 'allRubri
 export interface CoordinatorReviewScreenProps {
   dashboard: Result<Dashboard>
   documentId: string
-  /** `?review=`: which review the decision applies to. */
+  /** `?review=`: finds the work when there is no `?assignment=`. */
   reviewId: string | null
   /** `?assignment=`: the same work, findable after a return has taken the reviewId away. */
   assignmentId: string | null
@@ -31,19 +33,7 @@ export interface CoordinatorReviewScreenProps {
   /** The dashboard this page was opened from: /coordinator or the dev preview. */
   dashboardPath: string
   content: ReviewContent | null
-}
-
-interface Found { book: Book; rubric: BookRubric; assignment: Assignment }
-
-function findReview(books: Book[], documentId: string, reviewId: string | null, assignmentId: string | null): Found | null {
-  const book = books.find(b => b.id === documentId)
-  if (!book) return null
-  for (const rubric of book.rubrics) {
-    const assignment = [...rubric.assignments, ...rubric.pastAssignments]
-      .find(a => (assignmentId !== null && a.assignmentId === assignmentId) || (reviewId !== null && a.reviewId === reviewId))
-    if (assignment) return { book, rubric, assignment }
-  }
-  return null
+  contentStatus: ContentStatus
 }
 
 function Message({ title, children, backHref }: { title: string; children: React.ReactNode; backHref: string }) {
@@ -59,7 +49,7 @@ function Message({ title, children, backHref }: { title: string; children: React
   )
 }
 
-export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assignmentId, tab, college, dashboardPath, content }: CoordinatorReviewScreenProps) {
+export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assignmentId, tab, college, dashboardPath, content, contentStatus }: CoordinatorReviewScreenProps) {
   const back = new URLSearchParams()
   back.set('tab', tab ?? 'need-approval')
   back.set('book', documentId)
@@ -112,8 +102,7 @@ export function CoordinatorReviewScreen({ dashboard, documentId, reviewId, assig
               book={book}
               rubric={rubric}
               assignment={assignment}
-              reviewId={reviewId ?? assignment.reviewId ?? ''}
-              contentAvailable={report.reviews.length > 0}
+              contentStatus={contentStatus}
             />
           }
         />

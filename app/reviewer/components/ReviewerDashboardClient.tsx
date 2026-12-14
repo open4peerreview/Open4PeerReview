@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { Banner } from '@/components/ui/Banner'
 
-type SortOrder = 'az' | 'recent' | 'oldest'
+import { compareCards, type SortOrder } from './cardOrder'
+
 type Tab = 'my-reviews' | 'active-public' | 'active-private' | 'completed' | 'completed-public' | 'completed-private' | 'task-pool'
 import { DashboardShell } from '@/components/patterns/DashboardShell'
 import { DashboardSidebar } from '@/components/patterns/DashboardSidebar'
@@ -244,12 +245,8 @@ export function ReviewerDashboardClient({
 
         {/* Active Reviews tab */}
         {(['my-reviews', 'active-public', 'active-private'] as Tab[]).includes(activeTab) && (() => {
-          const sortedCards = [...filteredActiveCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.claimedAt).getTime()
-            const db = new Date(b.claimedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredActiveCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.claimedAt }, { title: b.title, date: b.claimedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">
@@ -278,12 +275,8 @@ export function ReviewerDashboardClient({
 
         {/* Completed tab */}
         {(['completed', 'completed-public', 'completed-private'] as Tab[]).includes(activeTab) && (() => {
-          const sortedCards = [...filteredCompletedCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.completedAt).getTime()
-            const db = new Date(b.completedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredCompletedCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.completedAt }, { title: b.title, date: b.completedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">
@@ -314,12 +307,8 @@ export function ReviewerDashboardClient({
 
         {/* Task Pool tab */}
         {activeTab === 'task-pool' && (() => {
-          const sortedCards = [...filteredTaskCards].sort((a, b) => {
-            if (sortBy === 'az') return a.title.localeCompare(b.title)
-            const da = new Date(a.submittedAt).getTime()
-            const db = new Date(b.submittedAt).getTime()
-            return sortBy === 'recent' ? db - da : da - db
-          })
+          const sortedCards = [...filteredTaskCards].sort((a, b) =>
+            compareCards({ title: a.title, date: a.submittedAt }, { title: b.title, date: b.submittedAt }, sortBy))
           return (
             <>
               <div className="flex items-center gap-4 flex-wrap">

@@ -253,8 +253,15 @@ export async function assignRubrics(
  */
 export async function submitWithRubrics(supabase: Client, documentId: string, rubricIds: string[]) {
   await assignRubrics(supabase, documentId, rubricIds)
-  const { error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId)
+  const { data, error } = await supabase
+    .from('documents')
+    .update({ is_draft: false })
+    .eq('id', documentId)
+    .select('id')
+
   if (error) throw error
+  // Deleted in another window meanwhile: the update changes nothing and gives no error.
+  if (data.length === 0) throw new Error('This draft no longer exists. Please submit it again.')
 }
 
 /** Insert a document row for an OLI Torus course link */

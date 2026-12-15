@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(39);
 
 insert into public.institutions (name) values ('Guard College');
 insert into auth.users (id, email) values
@@ -21,7 +21,9 @@ insert into public.documents (id, author_id, title, submission_scope, is_draft) 
   ('00000000-0000-0000-0000-0000000fd011', '00000000-0000-0000-0000-0000000fb001', 'Notes',            '{organization}', false),
   ('00000000-0000-0000-0000-0000000fd012', '00000000-0000-0000-0000-0000000fb001', 'Score comment',    '{organization}', false),
   ('00000000-0000-0000-0000-0000000fd013', '00000000-0000-0000-0000-0000000fb001', 'Rubric submitted', '{organization}', true),
-  ('00000000-0000-0000-0000-0000000fd014', '00000000-0000-0000-0000-0000000fb001', 'Blank notes',      '{organization}', false);
+  ('00000000-0000-0000-0000-0000000fd014', '00000000-0000-0000-0000-0000000fb001', 'Blank notes',      '{organization}', false),
+  ('00000000-0000-0000-0000-0000000fd015', '00000000-0000-0000-0000-0000000fb001', 'Submitted once',   '{organization}', false),
+  ('00000000-0000-0000-0000-0000000fd016', '00000000-0000-0000-0000-0000000fb001', 'Started once',     '{organization}', false);
 insert into public.document_rubrics (document_id, rubric_id)
   select d.id, r.id from public.documents d cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r
    where d.author_id = '00000000-0000-0000-0000-0000000fb001';
@@ -35,9 +37,13 @@ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
                  ('00000000-0000-0000-0000-0000000fd011', 'assigned'),
                  ('00000000-0000-0000-0000-0000000fd012', 'assigned'),
                  ('00000000-0000-0000-0000-0000000fd013', 'assigned'),
-                 ('00000000-0000-0000-0000-0000000fd014', 'assigned')) v(doc, status)
+                 ('00000000-0000-0000-0000-0000000fd014', 'assigned'),
+                 ('00000000-0000-0000-0000-0000000fd015', 'assigned'),
+                 ('00000000-0000-0000-0000-0000000fd016', 'assigned')) v(doc, status)
    cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r;
 alter table public.reviews enable trigger trg_enforce_all_criteria_scored;
+update public.reviews set submitted_at = now() where document_id = '00000000-0000-0000-0000-0000000fd015';
+update public.reviews set started_at = now()   where document_id = '00000000-0000-0000-0000-0000000fd016';
 
 -- The reviewer saves work while the reviews are still 'assigned', with their own rights.
 set local role authenticated;
@@ -59,6 +65,10 @@ select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-
   '42501', 'Cannot delete a submission that is under review or has been reviewed.', 'a book under review is not deleted');
 select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd002' $$,
   '42501', null, 'nor one with a submitted review');
+select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd015' $$,
+  '42501', null, 'nor one whose review was submitted before and is empty now');
+select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd016' $$,
+  '42501', null, 'or was started before');
 
 select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd011' $$,
   '42501', null, 'nor one whose assigned review has notes');
@@ -77,6 +87,8 @@ select throws_ok($$ update public.documents set submission_scope = '{public}' wh
   '42501', 'A submitted book cannot go back to a draft or change where it was sent.', 'a submitted book keeps its scope');
 select throws_ok($$ update public.documents set is_draft = true where id = '00000000-0000-0000-0000-0000000fd002' $$,
   '42501', null, 'and does not become a draft again');
+select throws_ok($$ update public.documents set coordinator_upload = true where id = '00000000-0000-0000-0000-0000000fd003' $$,
+  '42501', null, 'or leave the coordinator''s list');
 select throws_ok($$ update public.documents set coordinator_released_at = now() where id = '00000000-0000-0000-0000-0000000fd003' $$,
   '42501', 'Only the coordinator can release a book.', 'an author does not release their own book');
 
@@ -87,11 +99,15 @@ select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-
 
 -- ── Rubrics ──────────────────────────────────────────────────
 select throws_ok($$ delete from public.document_rubrics where document_id = '00000000-0000-0000-0000-0000000fd001' $$,
-  '42501', 'The rubrics of a book under review cannot change.', 'a book under review keeps its rubrics');
+  '42501', 'The rubrics of a submitted book cannot change.', 'a book under review keeps its rubrics');
 select throws_ok(
   $$ insert into public.document_rubrics (document_id, rubric_id)
      select '00000000-0000-0000-0000-0000000fd001', id from public.rubrics where is_preset order by title offset 1 limit 1 $$,
   '42501', null, 'and gets no new one');
+select throws_ok($$ delete from public.document_rubrics where document_id = '00000000-0000-0000-0000-0000000fd003' $$,
+  '42501', null, 'nor does a submitted book whose review has not started');
+select lives_ok($$ update public.documents set coordinator_upload = false where id = '00000000-0000-0000-0000-0000000fd003' $$,
+  'writing the same value is fine');
 select lives_ok($$ delete from public.document_rubrics where document_id = '00000000-0000-0000-0000-0000000fd004' $$,
   'the rubrics of a draft can be removed');
 select lives_ok(

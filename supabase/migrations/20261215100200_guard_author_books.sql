@@ -7,11 +7,15 @@
 --
 -- For anyone but the database owner, this refuses:
 --   1. deleting a book on which a review has started, was submitted or has any content;
---   2. adding or removing the rubrics of such a book: the review pages load the
---      current list, so work on a removed rubric disappears from them;
---   3. turning a submitted book back into a draft, or changing where it was
---      sent, also on a draft with a started review;
---   4. changing coordinator_released_at, which the book's coordinator sets.
+--   2. an author adding or removing the rubrics of their submitted book, or of a
+--      draft with such a review: the review pages load the current list, so work
+--      on a removed rubric disappears from them;
+--   3. turning a submitted book back into a draft, or changing its
+--      submission_scope or coordinator_upload; and changing the submission_scope
+--      of a draft with such a review;
+--   4. changing coordinator_released_at, unless is_org_coordinator_for_document
+--      says the caller is the book's coordinator. Who that is, and which college
+--      a book belongs to, is decided there and not changed here.
 --
 -- Run it AFTER the app code of the same change is live. The old delete removes
 -- the PDF first, so a refusal would leave a book under review without its file.
@@ -30,9 +34,8 @@ set local lock_timeout = '5s';
 -- deadlock: a book or review someone is saving right now counts as started, and
 -- the author can try again.
 -- The rubrics check takes no lock: the row being changed is already locked, and
--- the coordinator's edit locks the book first, then the rubrics. A review that
--- starts in the same moment can still keep a rubric the author just removed, as
--- before this change; nothing written in it is lost.
+-- the coordinator's edit locks the book first, then the rubrics. It needs none on
+-- a submitted book, whose rubrics the author cannot change at all.
 create or replace function public.book_has_started_review(p_document_id uuid, p_lock boolean)
   returns boolean
   language plpgsql
@@ -55,6 +58,8 @@ begin
     select 1 from public.reviews r
      where r.document_id = p_document_id
        and (r.status in ('in_progress', 'submitted')
+         or r.submitted_at is not null
+         or to_jsonb(r) ->> 'started_at' is not null -- added by another migration
          or nullif(btrim(concat(r.overall_comment, r.general_comment, r.notes, r.reviewer_notes)), '') is not null
          or exists (select 1 from public.review_scores x where x.review_id = r.id)
          or exists (select 1 from public.score_comments x where x.review_id = r.id)
@@ -88,7 +93,8 @@ begin
     return new;
   end if;
 
-  if (not old.is_draft and (new.is_draft or new.submission_scope is distinct from old.submission_scope))
+  if (not old.is_draft and (new.is_draft or new.submission_scope is distinct from old.submission_scope
+                            or new.coordinator_upload is distinct from old.coordinator_upload))
      or (new.submission_scope is distinct from old.submission_scope and public.book_has_started_review(old.id, true)) then
     raise exception 'A submitted book cannot go back to a draft or change where it was sent.' using errcode = '42501';
   end if;
@@ -112,11 +118,16 @@ create or replace function public.guard_author_book_rubrics()
   language plpgsql
   set search_path = ''
 as $$
+declare
+  v_books uuid[] := array[case when tg_op <> 'INSERT' then old.document_id end,
+                          case when tg_op <> 'DELETE' then new.document_id end];
 begin
-  if current_user not in ('postgres', 'supabase_admin', 'service_role')
-     and ((tg_op <> 'INSERT' and public.book_has_started_review(old.document_id, false))
-          or (tg_op <> 'DELETE' and public.book_has_started_review(new.document_id, false))) then
-    raise exception 'The rubrics of a book under review cannot change.' using errcode = '42501';
+  if current_user not in ('postgres', 'supabase_admin', 'service_role') and exists (
+    select 1 from public.documents d
+     where d.id = any (v_books) and d.author_id = auth.uid()
+       and (not d.is_draft or public.book_has_started_review(d.id, false))
+  ) then
+    raise exception 'The rubrics of a submitted book cannot change.' using errcode = '42501';
   end if;
   return coalesce(new, old);
 end;

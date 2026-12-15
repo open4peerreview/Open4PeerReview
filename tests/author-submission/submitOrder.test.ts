@@ -4,6 +4,7 @@ import { submitOpenStaxLink, submitTorusLink, submitWithRubrics } from '@/lib/su
 // Every write, in order. A reviewer can start a submitted book at once, so its rubrics must be saved first.
 let writes: string[]
 let failRubrics: boolean
+let draftGone: boolean
 
 const supabase = {
   auth: { getUser: async () => ({ data: { user: { id: 'author-1' } } }) },
@@ -17,7 +18,7 @@ const supabase = {
     },
     update: (row: { is_draft?: boolean }) => {
       writes.push(`update ${table} draft=${row.is_draft}`)
-      return { eq: async () => ({ error: null }) }
+      return { eq: () => ({ select: async () => ({ data: draftGone ? [] : [{ id: 'doc-1' }], error: null }) }) }
     },
     delete: () => ({ eq: async () => { writes.push(`delete ${table}`); return { error: null } } }),
   }),
@@ -32,7 +33,7 @@ const torus = { ...book, courseAccessCode: null }
 
 const inOrder = ['insert documents draft=true', 'delete document_rubrics', 'insert document_rubrics', 'update documents draft=false']
 
-beforeEach(() => { writes = []; failRubrics = false })
+beforeEach(() => { writes = []; failRubrics = false; draftGone = false })
 
 describe('submitting a new book', () => {
   it('saves the rubrics of a web page before it is submitted', async () => {
@@ -49,6 +50,11 @@ describe('submitting a new book', () => {
     failRubrics = true
     await expect(submitTorusLink(supabase, torus)).rejects.toThrow('rubrics refused')
     expect(writes).not.toContain('update documents draft=false')
+  })
+
+  it('reports an error when the draft was deleted meanwhile', async () => {
+    draftGone = true
+    await expect(submitTorusLink(supabase, torus)).rejects.toThrow('no longer exists')
   })
 
   it('keeps a draft a draft', async () => {

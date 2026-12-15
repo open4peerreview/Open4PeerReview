@@ -844,9 +844,9 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   const assignmentsResult = managedDocIds.length > 0
     ? await supabase
         .from('document_assignments')
-        .select('document_id, decline_note, declined_at, reviewer:users!reviewer_id ( id, display_name, email )')
+        .select('document_id, decline_note, declined_at, removed_at, cancelled_at, reviewer:users!reviewer_id ( id, display_name, email )')
         .in('document_id', managedDocIds)
-    : { data: [] as { document_id: string; decline_note: string | null; declined_at: string | null; reviewer: { id: string; display_name: string | null; email: string } | null }[], error: null }
+    : { data: [] as { document_id: string; decline_note: string | null; declined_at: string | null; removed_at: string | null; cancelled_at: string | null; reviewer: { id: string; display_name: string | null; email: string } | null }[], error: null }
 
   const allSubjectMatters = [...new Set((subjectMattersResult.data ?? []).map(d => d.subject_matter).filter(Boolean))]
 

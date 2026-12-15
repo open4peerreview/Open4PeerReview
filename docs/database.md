@@ -95,6 +95,11 @@ erDiagram
   for them, removes their review rows that were never started, and clears
   `coordinator_released_at` once nobody is assigned. It refuses to decline work
   that was already started.
+- `release_document(p_document_id)` — RPC the old coordinator page calls to
+  release a book to reviewers. Only the author can update `documents`, so this
+  sets `coordinator_released_at` for the author's coordinator
+  (`is_org_coordinator_for_document`) when it is empty, and nothing else. It
+  refuses drafts. Remove it with the old page.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 
@@ -113,6 +118,10 @@ The pattern used across the schema:
   to, e.g. `auth.uid() = user_id` (or `= reviewer_id` / `= author_id`).
 - **Parent-ownership scoping** — child rows (scores, comments, annotations,
   messages) are gated by an `EXISTS` subquery up to the owning parent row.
+- **Author access to feedback** — an author reads `review_scores` and
+  `score_comments` on their own document once the reviewer has submitted that
+  rubric and, for a document sent to a college, the coordinator has approved the
+  review. Keep the two policies (`*_select_document_author`) the same.
 - **Role-based scoping** — coordinators/admins get broader access via the
   `current_user_role()` helper.
 

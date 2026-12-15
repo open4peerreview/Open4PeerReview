@@ -4,6 +4,16 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { createDocumentAssignments, assignRubrics, updateDocumentContent } from '@/lib/supabase/queries'
 
+/**
+ * Releases a book through the database function. Coordinators may not update
+ * `documents`: a direct update changes no row and returns no error.
+ */
+async function markReleased(supabase: Awaited<ReturnType<typeof createClient>>, documentId: string) {
+  // Not in the generated types yet, hence the casts.
+  const { error } = await supabase.rpc('release_document' as never, { p_document_id: documentId } as never)
+  if (error) throw error
+}
+
 export async function releaseDocument(documentId: string) {
   const supabase = await createClient()
 
@@ -30,12 +40,7 @@ export async function releaseDocument(documentId: string) {
     throw new Error('Document does not belong to your organization')
   }
 
-  const { error } = await supabase
-    .from('documents')
-    .update({ coordinator_released_at: new Date().toISOString() })
-    .eq('id', documentId)
-
-  if (error) throw error
+  await markReleased(supabase, documentId)
   revalidatePath('/coordinator')
 }
 
@@ -265,12 +270,7 @@ export async function assignAndReleaseDocument(documentId: string, reviewerIds: 
     await createDocumentAssignments(supabase, documentId, reviewerIds, user.id)
   }
 
-  const { error } = await supabase
-    .from('documents')
-    .update({ coordinator_released_at: new Date().toISOString() })
-    .eq('id', documentId)
-
-  if (error) throw error
+  await markReleased(supabase, documentId)
   revalidatePath('/coordinator')
 }
 

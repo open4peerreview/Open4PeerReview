@@ -466,7 +466,9 @@ export function SubmissionModal({
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed. Please try again.')
-      router.refresh() // a copy may be under Drafts now
+      // A copy may be under Drafts now. Signed out, a refresh would go to the login page and hide the message.
+      const { data: { user } } = await supabase.auth.getUser()
+      if (user) router.refresh()
     } finally {
       setLoading(false)
     }

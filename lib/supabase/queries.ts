@@ -270,8 +270,10 @@ export async function submitWithRubrics(supabase: Client, documentId: string, ru
     if (!user) throw new Error('You were signed out before the book was submitted. Sign in and look under Drafts.')
     throw new Error('This draft no longer exists. Please submit it again.')
   }
-  const submitted = error ? !failed : !data[0].is_draft
-  if (!submitted) throw new Error('The book was not submitted. A copy is saved under Drafts.')
+  if (error && failed) {
+    throw new Error('We could not check whether the book was submitted. Reload the page and look for it before you submit again.')
+  }
+  if (!error && data[0].is_draft) throw new Error('The book was not submitted. A copy is saved under Drafts.')
 }
 
 /** Insert a document row for an OLI Torus course link */

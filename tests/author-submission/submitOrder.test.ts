@@ -79,6 +79,12 @@ describe('submitting a new book', () => {
     expect((await submitTorusLink(supabase, torus)).is_draft).toBe(false)
   })
 
+  it('does not claim either when the last reply is lost and the check fails too', async () => {
+    update = 'reply lost'
+    checkFails = true
+    await expect(submitTorusLink(supabase, torus)).rejects.toThrow('could not check whether the book was submitted')
+  })
+
   it('says so when the author was signed out halfway', async () => {
     draftGone = true
     await expect(submitWithRubrics(Object.assign(Object.create(supabase), { auth: { getUser: async () => ({ data: { user: null } }) } }), 'doc-1', []))

@@ -428,7 +428,9 @@ export async function createDocumentAssignments(
   const taken = new Set((existing ?? []).map(a => a.reviewer_id))
   const newIds = reviewerIds.filter(id => !taken.has(id))
   if (newIds.length > 0) {
-    // All or none. The database skips anyone assigned at the same moment by another request.
+    // All or none. Once the per-rubric key is in place, the database skips anyone assigned at the
+    // same moment by another request. Until then the old unique key refuses the whole insert, so
+    // the coordinator sees an error and can assign again.
     const { error } = await supabase
       .from('document_assignments')
       .insert(newIds.map(reviewerId => ({ document_id: documentId, reviewer_id: reviewerId, assigned_by: assignedBy })))

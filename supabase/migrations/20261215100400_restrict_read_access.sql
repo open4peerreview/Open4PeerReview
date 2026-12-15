@@ -12,7 +12,9 @@
 --     names from person_names().
 --   uploaded PDFs: whoever can read the book, and the uploader. The bucket is
 --     private: the app always makes signed links. An uploader cannot replace
---     or delete the PDF of a book under review, or point the book at another file.
+--     or delete the PDF of a book under review, and the author cannot make the
+--     book show something else. Once a book belongs to the author it was submitted
+--     for, only its author could replace the file, and it is not in their folder.
 --     A book only uses files its author, or who submitted it for them, uploaded.
 --
 -- A coordinator can assign anyone whose id they know, and then reads that
@@ -78,7 +80,9 @@ as $$
            and public.coordinator_can_manage(auth.uid(), d.managing_institution_id));
 $$;
 
--- For the storage rules: the caller may not see the review.
+-- For the storage rules: the caller may not see the review. Started means the
+-- same as in book_has_started_review (20261215100200): reviewers can save notes,
+-- scores and comments while the status is still 'assigned'.
 create or replace function public.file_in_review(p_storage_path text)
   returns boolean
   language sql
@@ -90,15 +94,35 @@ as $$
                    join public.reviews r on r.document_id = d.id
                   where d.storage_path = p_storage_path
                     and split_part(p_storage_path, '/', 1) in (d.author_id::text, d.submitted_by::text)
-                    and r.status in ('in_progress', 'submitted'));
+                    and (r.status in ('in_progress', 'submitted')
+                      or nullif(btrim(concat(r.overall_comment, r.general_comment, r.notes, r.reviewer_notes)), '') is not null
+                      or exists (select 1 from public.review_scores x where x.review_id = r.id)
+                      or exists (select 1 from public.score_comments x where x.review_id = r.id)
+                      or exists (select 1 from public.annotations x where x.review_id = r.id)
+                      or exists (select 1 from public.review_rubric_submissions x where x.review_id = r.id)));
+$$;
+
+-- The caller uploaded it for someone else, who has the book now.
+create or replace function public.file_handed_over(p_storage_path text)
+  returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = ''
+as $$
+  select exists (select 1 from public.documents d
+                  where d.storage_path = p_storage_path
+                    and d.submitted_by = auth.uid() and d.author_id <> auth.uid());
 $$;
 
 revoke execute on function public.can_read_document(uuid) from public, anon;
 revoke execute on function public.can_read_person(uuid, uuid) from public, anon;
 revoke execute on function public.file_in_review(text) from public, anon;
+revoke execute on function public.file_handed_over(text) from public, anon;
 grant execute on function public.can_read_document(uuid) to authenticated;
 grant execute on function public.can_read_person(uuid, uuid) to authenticated;
 grant execute on function public.file_in_review(text) to authenticated;
+grant execute on function public.file_handed_over(text) to authenticated;
 
 -- ── Books ────────────────────────────────────────────────────
 
@@ -143,15 +167,16 @@ drop policy if exists "storage: owner delete" on storage.objects;
 create policy "storage: owner delete" on storage.objects
   for delete to authenticated
   using (bucket_id = 'documents' and (storage.foldername(name))[1] = auth.uid()::text
-         and not public.file_in_review(name));
+         and not public.file_in_review(name) and not public.file_handed_over(name));
 
 drop policy if exists "storage: owner update" on storage.objects;
 create policy "storage: owner update" on storage.objects
   for update to authenticated
   using (bucket_id = 'documents' and (storage.foldername(name))[1] = auth.uid()::text
-         and not public.file_in_review(name));
+         and not public.file_in_review(name) and not public.file_handed_over(name));
 
--- Web page snapshots have no folder; uploaded PDFs are in the uploader's.
+-- Web page snapshots have no folder; uploaded PDFs are in the uploader's. The
+-- other columns decide which viewer the review page opens and what it shows.
 create or replace function public.guard_document_file()
   returns trigger
   language plpgsql
@@ -159,10 +184,14 @@ create or replace function public.guard_document_file()
 as $$
 begin
   if current_user in ('postgres', 'supabase_admin', 'service_role')
-     or (tg_op = 'UPDATE' and new.storage_path is not distinct from old.storage_path) then
+     or (tg_op = 'UPDATE'
+         and (new.storage_path, new.file_url, new.file_type, new.platform, new.source_url, new.content_fingerprint, new.pages)
+             is not distinct from
+             (old.storage_path, old.file_url, old.file_type, old.platform, old.source_url, old.content_fingerprint, old.pages)) then
     return new;
   end if;
-  if new.storage_path like '%/%' and split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text then
+  if new.storage_path like '%/%' and (tg_op = 'INSERT' or new.storage_path is distinct from old.storage_path)
+     and split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text then
     raise exception 'A book can only use a file you uploaded.' using errcode = '42501';
   end if;
   if tg_op = 'UPDATE' and public.file_in_review(old.storage_path) then

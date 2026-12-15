@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(64);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -185,6 +185,12 @@ select throws_ok($$ update public.documents set storage_path = auth.uid() || '/n
   '42501', null, 'or points the book at another file');
 select lives_ok($$ update public.documents set storage_path = auth.uid() || '/new.pdf' where id = '00000000-0000-0000-0000-0000000ad004' $$,
   'a book without a review can get another file');
+select throws_ok($$ update public.documents set file_type = 'html', content_fingerprint = 'other' where id = '00000000-0000-0000-0000-0000000ad001' $$,
+  '42501', 'The PDF of a book under review cannot change.', 'a web page cannot take the place of a PDF under review');
+select throws_ok($$ update public.documents set platform = 'OLI Torus' where id = '00000000-0000-0000-0000-0000000ad001' $$,
+  '42501', null, 'nor another viewer');
+select lives_ok($$ update public.documents set title = 'College book', report_status = 'private' where id = '00000000-0000-0000-0000-0000000ad001' $$,
+  'the title and report status can change');
 
 -- ── The reviewer's screenshots path ──────────────────────────
 select pg_temp.act_as('006');
@@ -202,6 +208,19 @@ insert into storage.objects (bucket_id, name) values ('documents', '00000000-000
 insert into public.documents (id, author_id, submitted_by, managing_institution_id, title, submission_scope, is_draft, file_type, storage_path) values
   ('00000000-0000-0000-0000-0000000ad005', '00000000-0000-0000-0000-0000000ab005', '00000000-0000-0000-0000-0000000ab003',
    '00000000-0000-0000-0000-0000000ac001', 'On behalf', '{organization}', false, 'pdf', '00000000-0000-0000-0000-0000000ab003/3.pdf');
+set local role authenticated;
+select pg_temp.act_as('003');
+delete from storage.objects where bucket_id = 'documents' and name like '%ab003/3.pdf';
+select ok(pg_temp.files() like '%3.pdf%', 'who uploaded it cannot delete it once the author has the book');
+reset role;
+update public.documents set author_id = submitted_by where id = '00000000-0000-0000-0000-0000000ad005';
+insert into public.reviews (document_id, reviewer_id, rubric_id, status, notes)
+  select '00000000-0000-0000-0000-0000000ad005', '00000000-0000-0000-0000-0000000ab006', id, 'assigned', 'Saved early' from public.rubrics where is_preset order by title limit 1;
+set local role authenticated;
+delete from storage.objects where bucket_id = 'documents' and name like '%ab003/3.pdf';
+select ok(pg_temp.files() like '%3.pdf%', 'nor while an assigned review has notes');
+reset role;
+update public.documents set author_id = '00000000-0000-0000-0000-0000000ab005' where id = '00000000-0000-0000-0000-0000000ad005';
 insert into public.reviews (document_id, reviewer_id, rubric_id, status)
   select '00000000-0000-0000-0000-0000000ad005', '00000000-0000-0000-0000-0000000ab002', id, 'in_progress' from public.rubrics where is_preset order by title limit 1;
 set local role authenticated;

@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(39);
 
 insert into public.institutions (id, name) values ('00000000-0000-0000-0000-0000000ec001', 'Ended College');
 insert into auth.users (id, email) values
@@ -173,6 +173,10 @@ select throws_ok($$ update public.reviews set notes = 'x' where id = '00000000-0
   'removed from one rubric: that rubric is locked');
 select lives_ok($$ update public.reviews set notes = 'x' where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$,
   'and the other still saves');
+
+select throws_ok($$ update public.reviews set document_id = (select doc from cases where name = 'removed')
+                     where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$,
+  '42501', 'This work has ended. It can no longer be changed.', 'open work does not move to a book where it ended');
 
 -- ── The coordinator ──────────────────────────────────────────
 reset role;

@@ -89,6 +89,11 @@ begin
     end if;
     raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
   end if;
+  -- Open work does not move to a book or rubric where the reviewer's work has ended.
+  if (new.document_id, new.rubric_id, new.reviewer_id) is distinct from (old.document_id, old.rubric_id, old.reviewer_id)
+     and public.review_work_ended(new.document_id, new.rubric_id, new.reviewer_id) then
+    raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
+  end if;
   return new;
 end;
 $$;

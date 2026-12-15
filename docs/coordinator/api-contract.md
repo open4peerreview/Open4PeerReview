@@ -1,12 +1,17 @@
 # Coordinator Dashboard API contract (R1)
 
-Build every coordinator, district and reviewer change on `getCoordinatorApi()`. It returns sample data today and the real backend later, with the same functions and shapes. Set `COORDINATOR_API=mock` in `.env.local` to start.
+Build every coordinator, district and reviewer change on `getCoordinatorApi()`. `COORDINATOR_API` in `.env.local` picks what it returns, with the same functions and shapes:
+
+- `mock`: sample data. Start here.
+- `real`: the database. Every function is connected. No email is sent yet, so the functions that should send one (`assignReviewer`, `reassign`, `approveReview`, `returnReview`, `declineDocument`, `grantAccess`, and `registerSubmission` for an author without an account) return `EMAIL_NOT_SENT`. Stays off on staging and production until schema step 3 has moved the old access rules onto access grants.
+- not set: every function returns `NOT_IMPLEMENTED`, so `/coordinator` shows the dashboard that exists today.
 
 | File | What it holds |
 |---|---|
 | `lib/coordinator/types.ts` | Every field, status and input |
 | `lib/coordinator/api.ts` | Every function signature |
 | `lib/coordinator/mock/` | Sample data and the business rules, in memory |
+| `lib/coordinator/real/` | The real backend: database functions in `supabase/migrations/` |
 | `tests/coordinator/` | The rules as tests |
 
 ## Usage
@@ -67,8 +72,8 @@ Each write returns the updated book unless noted. Only someone with access to th
 
 | Function | Rules | Story |
 |---|---|---|
-| `registerSubmission` | Call right after `SubmissionModal` saves. The submitter names the author's email and the college shown. Until the author joins, the managing college can correct the email. Emails an invite when the author has no account. The book still has to be accepted. | ST-1 |
-| `updateSubmission` | Logs each changed field. The link can change before acceptance only, and not for PDFs; the pages are then read again. After acceptance a rubric can be added but not removed. | ST-2 |
+| `registerSubmission` | Call right after `SubmissionModal` saves. The submitter names the author's email and the college shown. After that, and until the author joins, only the managing college can correct the email. Emails an invite when the author has no account. The book still has to be accepted. | ST-1 |
+| `updateSubmission` | Logs each changed field. The link can change before acceptance only, and not for PDFs; the new page is then read, and the save is refused if it cannot be. After acceptance a rubric can be added but not removed. | ST-2 |
 | `acceptSubmission` | Once only. | ST-2 |
 | `assignReviewer` | Adds one reviewer to one rubric, for all pages or some, with an optional due date. A rubric can have several. Accepts a user or an email without an account. See "Assignment checks". | ST-3, ST-6, ST-17 |
 | `setDueDate` | Today or later, or `null`. Not on released or ended work. | ST-3, ST-10 |
@@ -76,7 +81,7 @@ Each write returns the updated book unless noted. Only someone with access to th
 | `reassign` | Only unfinished work. Same rubric, pages and due date. The old draft is kept, locked and private; the new reviewer starts blank. | ST-10 |
 | `approveReview` | Only a submitted review. The author sees this one review. | ST-11 |
 | `returnReview` | Only a submitted review. A note is required. | ST-11 |
-| `closeCycle` | With unfinished work, or a rubric without a reviewer, returns `CONFLICT` and `openWork` until called with `cancelOpenWork: true`. Released reviews stay released. Sends no email. | ST-12 |
+| `closeCycle` | With unfinished work, or a rubric without a reviewer, returns `CONFLICT` and `openWork` until called with `cancelOpenWork: true`. Released reviews stay released. Work a reviewer began without being assigned counts as unfinished work. Sends no email. | ST-12 |
 | `recordTraining` | Only the reviewer's own college or its district. Today or earlier; `null` clears. Display only: it never blocks an assignment. Returns that reviewer. | ST-18 |
 | `logContact` | Records that an email draft was shown. For `availability_asked` it keeps the pages and date, so Assign can be prefilled from `lastAsk`. Returns `null`. | ST-5, ST-10, ST-14 |
 
@@ -101,7 +106,7 @@ Only a district account can call these.
 | Function | Rules | Story |
 |---|---|---|
 | `getDistrictOverview` | Every college in the district: books per tab, overdue work, coordinators | ST-19 |
-| `grantAccess` | By email, to one college of the district, or to the whole district with `institutionId: null`. The person must have an account. Returns the overview. | ST-21 |
+| `grantAccess` | By email, to one college of the district, or to the whole district with `institutionId: null`. The person must have an account and have confirmed its sign-in email (`CONFLICT` if not). Returns the overview. | ST-21 |
 | `revokeAccess` | Works at once. Not your own, and not the last district account. Returns the overview. | ST-21 |
 
 ## Reviewer functions

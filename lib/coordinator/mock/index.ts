@@ -1,7 +1,7 @@
 // In-memory implementation of CoordinatorApi. It enforces the same rules the real backend must.
 import type { CoordinatorApi } from '../api'
-import { LICENSES, PAYERS, type AssignInput, type AssignmentState, type Compensation, type CycleEvent, type EventType, type Id, type Notice, type Result, type ReviewerCandidate } from '../types'
-import { createViews, fail, Fail, byName, same, label, isEmail, WORKING } from '../views'
+import { LICENSES, PAYERS, type AssignInput, type AssignmentState, type Compensation, type CycleEvent, type EventType, type Id, type Notice, type Result } from '../types'
+import { createViews, fail, Fail, same, isEmail, WORKING } from '../views'
 import { createFixtures, MOCK_NOW } from './fixtures'
 import type { ModelAssignment, ModelData, ModelDoc } from '../model'
 
@@ -35,7 +35,7 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
   }
 
   const {
-    me, userOf, inst, myGrants, canManage, manageable, requireCollege, myDistrict, rubric, person, managed, managedOpen, managedActive, assignmentById, assignmentOfReview, trainingOf, rubricsByTitle, institutionReviewer, contact, isCurrent, ofRubric, book, booksOf, overview, myView, mine, myWaiting,
+    me, userOf, canManage, myDistrict, rubric, managed, managedOpen, managedActive, assignmentById, assignmentOfReview, institutionReviewer, isCurrent, ofRubric, book, overview, dashboard, history, searchReviewers, homeReviewerWork, isAuthor, hasReview, myView, mine, myWaiting,
   } = createViews(db, { userId, now })
 
   const event = (docId: Id, type: EventType, a: { rubricId: Id; reviewer?: { name: string } } | null = null, change: CycleEvent['change'] = null) =>
@@ -50,7 +50,6 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
   const checkDay = (dueAt: string | null) => {
     if (dueAt !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(dueAt) || dueAt < today())) fail('VALIDATION', 'Choose today or a later date.', { field: 'dueAt' })
   }
-  const isAuthor = (d: ModelDoc, u: { id: Id | null; email: string }) => d.authorEmail ? same(d.authorEmail, u.email) : u.id === d.authorId
   const resolve = (d: ModelDoc, r: AssignInput['reviewer']): ModelAssignment['reviewer'] => {
     if ('userId' in r) {
       const u = userOf(r.userId) ?? fail('NOT_FOUND', 'Person not found.')
@@ -64,9 +63,6 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
     if (isAuthor(d, { id: null, email: r.email })) fail('VALIDATION', 'Authors cannot review their own book.', { field: 'email' })
     return { userId: null, name: r.name.trim(), email: r.email.trim(), institutionId: r.institutionId }
   }
-  // A declined person can be asked again. A locked draft cannot be replaced.
-  const hasReview = (d: ModelDoc, rubricId: Id, r: { userId: Id | null; email: string }) => ofRubric(d, rubricId).some((a) =>
-    same(a.reviewer.email, r.email) && (isCurrent(a) || (a.state !== 'declined' && a.progress !== null)))
   const compensation = (d: ModelDoc, institutionId: Id | null, c: AssignInput['compensation']): Compensation | null => {
     if (institutionId === d.managingId) return null
     if (!c || !PAYERS.includes(c.paidBy)) return fail('VALIDATION', 'Choose who pays.', { field: 'paidBy' })
@@ -91,71 +87,27 @@ export function createMockApi(options: MockOptions = {}): CoordinatorApi {
 
   return {
     // ── Coordinator and district: read ──
-    getDashboard: (institutionId) => run(() => {
-      const id = requireCollege(institutionId), u = me()
-      return {
-        me: person(u), access: myGrants().some((g) => g.districtId) ? 'district' as const : 'coordinator' as const,
-        institution: inst(id)!, switchableInstitutions: manageable().map((i) => inst(i.id)!), books: booksOf(id),
-        drafts: db.drafts.filter((x) => x.ownerId === u.id).map((x) => ({ id: x.id, title: x.title, platform: x.platform, rubrics: x.rubricIds.map(rubric), savedAt: x.savedAt })),
-        reviewers: byName(db.users.filter((x) => x.roles.includes('reviewer') && x.institutionId === id)).map(institutionReviewer),
-        rubrics: rubricsByTitle(), allInstitutions: byName(db.institutions).map((i) => inst(i.id)!),
-      }
-    }),
-    getHistory: (documentId) => run(() => {
-      const d = managed(documentId)
-      const received: CycleEvent = { id: `${d.id}-received`, at: d.submittedAt, actorName: userOf(d.submittedById)!.name, type: 'submission_received', rubric: null, reviewerName: null, change: null }
-      const saved = db.events.filter((e) => e.docId === d.id).map(({ docId: _docId, ...e }) => e)
-      return [received, ...saved].map((e, i) => ({ e, i })).sort((x, y) => y.e.at.localeCompare(x.e.at) || y.i - x.i).map((x) => x.e)
-    }),
-    searchReviewers: (query) => run(() => {
-      const d = managed(query.documentId)
-      if (!d.rubricIds.includes(query.rubricId)) fail('NOT_FOUND', 'This book does not use this rubric.')
-      const text = query.text?.trim().toLowerCase() ?? ''
-      return db.users
-        .filter((u) => u.roles.includes('reviewer') && !isAuthor(d, u))
-        .filter((u) => !text || [u.name, u.email, label(u.discipline ?? ''), ...u.expertise.map(label)].some((s) => s.toLowerCase().includes(text)))
-        .filter((u) => !query.discipline || [u.discipline ?? '', ...u.expertise].some((x) => label(x) === query.discipline))
-        .filter((u) => !query.specializationId || u.specializations.includes(query.specializationId))
-        .filter((u) => !query.institutionId || u.institutionId === query.institutionId)
-        .map((u): ReviewerCandidate => {
-          const work = db.assignments.filter((a) => a.reviewer.userId === u.id)
-          const active = work.filter((a) => WORKING.includes(a.state))
-          const done = work.filter((a) => a.state === 'released')
-          return {
-            person: person(u), reviewerType: u.reviewerType, primaryDiscipline: u.discipline && label(u.discipline), expertiseTags: u.expertise.map(label),
-            rubricSpecializations: u.specializations.map(rubric),
-            completedByRubric: rubricsByTitle().map((r) => ({ rubric: r, count: done.filter((a) => a.rubricId === r.id).length })).filter((x) => x.count > 0),
-            activeCount: active.length, nextDueAt: active.map((a) => a.dueAt).filter((x): x is string => x !== null).sort()[0] ?? null,
-            training: trainingOf(u.id, query.rubricId), isOwnInstitution: u.institutionId === d.managingId, alreadyOnRubric: hasReview(d, query.rubricId, { userId: u.id, email: u.email }),
-          }
-        })
-        .sort((a, b) => Number(b.isOwnInstitution) - Number(a.isOwnInstitution) || a.person.name.localeCompare(b.person.name))
-    }),
-    listHomeReviewerWork: (institutionId) => run(() => {
-      const id = requireCollege(institutionId)
-      return db.assignments.filter((a) => a.creditId === id && isCurrent(a)).flatMap((a) => {
-        const d = db.docs.find((x) => x.id === a.docId)!
-        return d.managingId === id ? [] : [{
-          assignmentId: a.id, reviewer: contact(a.reviewer), forInstitution: inst(d.managingId)!, resourceTitle: d.title, rubric: rubric(a.rubricId),
-          assignedAt: a.assignedAt, completedAt: a.releasedAt, compensation: a.compensation, training: trainingOf(a.reviewer.userId, a.rubricId),
-        }]
-      })
-    }),
+    getDashboard: (institutionId) => run(() => dashboard(institutionId)),
+    getHistory: (documentId) => run(() => history(documentId)),
+    searchReviewers: (query) => run(() => searchReviewers(query)),
+    listHomeReviewerWork: (institutionId) => run(() => homeReviewerWork(institutionId)),
 
     // ── Coordinator and district: write ──
     registerSubmission: (documentId, input) => run((notices) => {
       const u = me()
       const d = db.docs.find((x) => x.id === documentId) ?? fail('NOT_FOUND', 'Book not found.')
       if (!canManage(input.institutionId)) fail('FORBIDDEN', 'You do not have access to this college.')
-      // The submitter names the author. The managing college can correct it.
-      if (d.submittedById !== u.id && !(d.authorEmail && canManage(d.managingId))) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
+      // The submitter names the author once. After that the managing college does.
+      const named = !!d.authorEmail || d.authorId !== d.submittedById || db.events.some((e) => e.docId === d.id && e.type === 'author_set')
+      if (!named && d.submittedById !== u.id) fail('FORBIDDEN', 'Only the person who submitted this book can do this.')
+      if (named && !canManage(d.managingId)) fail('FORBIDDEN', 'Only the college that manages this book can change its author.')
       if (d.closedAt) fail('CONFLICT', 'This cycle is closed.')
-      if (d.authorId !== d.submittedById) fail('CONFLICT', 'The author has already joined.')
+      if (named && !d.authorEmail) fail('CONFLICT', 'The author has already joined.')
       if (d.acceptedAt && input.institutionId !== d.managingId) fail('CONFLICT', 'An accepted book cannot move to another college.')
       if (!isEmail(input.authorEmail)) fail('VALIDATION', 'Enter a valid email.', { field: 'authorEmail' })
       const author = db.users.find((x) => same(x.email, input.authorEmail))
       if (db.assignments.some((a) => a.docId === d.id && isCurrent(a) && same(a.reviewer.email, input.authorEmail))) fail('CONFLICT', 'This person is reviewing the book.')
-      d.authorEmail = input.authorEmail.trim().toLowerCase(); d.managingId = input.institutionId
+      d.authorEmail = author ? null : input.authorEmail.trim().toLowerCase(); d.managingId = input.institutionId
       if (author) d.authorId = author.id
       else email(notices)
       event(d.id, 'author_set')

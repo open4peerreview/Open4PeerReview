@@ -10,9 +10,9 @@ import { MembersTables } from './MembersTables'
 // Data comes only from getCoordinatorApi(), called here on the server. This file
 // must not call supabase.from() (tests/coordinator/contract-doc.test.ts).
 //
-// Until the real backend is connected, the contract answers NOT_IMPLEMENTED
-// unless COORDINATOR_API=mock is set. In that case the dashboard that exists
-// today is shown, so coordinators on the dev environment lose nothing.
+// Until every function of the real backend is connected, the contract answers
+// NOT_IMPLEMENTED unless COORDINATOR_API is mock or real. In that case the
+// dashboard that exists today is shown, so coordinators lose nothing.
 
 interface CoordinatorDashboardProps {
   /** `?tab=` from the URL. */

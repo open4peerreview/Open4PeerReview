@@ -18,8 +18,9 @@ const supabase = {
     },
     update: (row: { is_draft?: boolean }) => {
       writes.push(`update ${table} draft=${row.is_draft}`)
-      return { eq: () => ({ select: async () => ({ data: draftGone ? [] : [{ id: 'doc-1' }], error: null }) }) }
+      return { eq: async () => ({ error: null }) }
     },
+    select: () => ({ eq: async () => ({ data: draftGone ? [] : [{ id: 'doc-1' }], error: null }) }),
     delete: () => ({ eq: async () => { writes.push(`delete ${table}`); return { error: null } } }),
   }),
 } as unknown as Parameters<typeof submitWithRubrics>[0]
@@ -48,12 +49,13 @@ describe('submitting a new book', () => {
 
   it('leaves a draft when the rubrics are refused', async () => {
     failRubrics = true
-    await expect(submitTorusLink(supabase, torus)).rejects.toThrow('rubrics refused')
+    await expect(submitTorusLink(supabase, torus)).rejects.toThrow('A copy is saved under Drafts')
     expect(writes).not.toContain('update documents draft=false')
   })
 
-  it('reports an error when the draft was deleted meanwhile', async () => {
+  it.each([false, true])('reports a draft that was deleted meanwhile (rubrics refused: %s)', async refused => {
     draftGone = true
+    failRubrics = refused
     await expect(submitTorusLink(supabase, torus)).rejects.toThrow('no longer exists')
   })
 

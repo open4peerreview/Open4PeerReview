@@ -5,7 +5,7 @@
 -- author's page shows a book under review as unassigned, offers to delete it,
 -- and its own check finds no reviews. Deleting the book deletes the reviews.
 --
--- For anyone but the database owner, this refuses:
+-- For everyone who signs in (not the database owner or service_role), this refuses:
 --   1. deleting a book on which a review has started, was submitted or has any content;
 --   2. an author adding or removing the rubrics of their submitted book, or of a
 --      draft with such a review: the review pages load the current list, so work
@@ -19,6 +19,10 @@
 --
 -- Run it AFTER the app code of the same change is live. The old delete removes
 -- the PDF first, so a refusal would leave a book under review without its file.
+-- Wait until pages opened before the deploy are closed, for example a day: they
+-- submit first and save the rubrics after, which is refused here, and the book
+-- stays without rubrics. For the same reason, before rolling the app back:
+--   drop trigger trg_guard_author_book_rubrics on public.document_rubrics;
 -- Otherwise it uses only tables and functions from the baseline, so it can run
 -- before or after the other coordinator migrations.
 -- Test: supabase/tests/database/author_book_guards.test.sql
@@ -30,12 +34,13 @@ set local lock_timeout = '5s';
 -- as started when it has any content: reviewers can save notes, score comments
 -- and submitted rubrics while its status is still 'assigned'.
 -- p_lock: for deleting and re-scoping. The book's lock stops new reviews, the
--- reviews' locks stop one from starting. It never waits for either, so it cannot
--- deadlock: a book or review someone is saving right now counts as started, and
--- the author can try again.
+-- reviews' locks stop one from starting. It does not wait for either: a book or
+-- review someone is saving right now counts as started, and the author can try
+-- again. (A delete waits for the book before this runs, holding nothing else.)
 -- The rubrics check takes no lock: the row being changed is already locked, and
 -- the coordinator's edit locks the book first, then the rubrics. It needs none on
--- a submitted book, whose rubrics the author cannot change at all.
+-- a submitted book, whose rubrics the author cannot change at all. On a draft, a
+-- review that starts in the same moment is missed; reviewers are not shown drafts.
 create or replace function public.book_has_started_review(p_document_id uuid, p_lock boolean)
   returns boolean
   language plpgsql
@@ -96,7 +101,7 @@ begin
   if (not old.is_draft and (new.is_draft or new.submission_scope is distinct from old.submission_scope
                             or new.coordinator_upload is distinct from old.coordinator_upload))
      or (new.submission_scope is distinct from old.submission_scope and public.book_has_started_review(old.id, true)) then
-    raise exception 'A submitted book cannot go back to a draft or change where it was sent.' using errcode = '42501';
+    raise exception 'A book that was submitted or is under review cannot go back to a draft or change where it was sent.' using errcode = '42501';
   end if;
   if new.coordinator_released_at is distinct from old.coordinator_released_at
      and not public.is_org_coordinator_for_document(old.id) then
@@ -127,7 +132,7 @@ begin
      where d.id = any (v_books) and d.author_id = auth.uid()
        and (not d.is_draft or public.book_has_started_review(d.id, false))
   ) then
-    raise exception 'The rubrics of a submitted book cannot change.' using errcode = '42501';
+    raise exception 'The rubrics of a book that was submitted or is under review cannot change.' using errcode = '42501';
   end if;
   return coalesce(new, old);
 end;

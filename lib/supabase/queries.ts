@@ -252,16 +252,21 @@ export async function assignRubrics(
  * start a submitted book at once, and its rubrics cannot change after that.
  */
 export async function submitWithRubrics(supabase: Client, documentId: string, rubricIds: string[]) {
-  await assignRubrics(supabase, documentId, rubricIds)
-  const { data, error } = await supabase
-    .from('documents')
-    .update({ is_draft: false })
-    .eq('id', documentId)
-    .select('id')
+  let failed = false
+  try {
+    await assignRubrics(supabase, documentId, rubricIds)
+    const { error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId)
+    if (error) throw error
+  } catch (error) {
+    console.error('Could not submit the draft', error)
+    failed = true
+  }
 
+  // A draft deleted in another window gives no error above, or an unclear one.
+  const { data, error } = await supabase.from('documents').select('id').eq('id', documentId)
+  if (data?.length === 0) throw new Error('This draft no longer exists. Please submit it again.')
+  if (failed) throw new Error('The book was not submitted. A copy is saved under Drafts.')
   if (error) throw error
-  // Deleted in another window meanwhile: the update changes nothing and gives no error.
-  if (data.length === 0) throw new Error('This draft no longer exists. Please submit it again.')
 }
 
 /** Insert a document row for an OLI Torus course link */

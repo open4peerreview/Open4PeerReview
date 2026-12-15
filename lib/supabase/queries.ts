@@ -515,7 +515,7 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
 
   const { data: doc, error: docError } = await supabase
     .from('documents')
-    .select('id, title, author_id, storage_path, file_type, content_fingerprint, pages, platform, source_url, course_access_code, submission_scope, report_status, revised_link, author:users!author_id(institution), document_rubrics(rubric:rubrics(id, title, rubric_items(id)))')
+    .select('id, title, author_id, storage_path, file_type, content_fingerprint, pages, platform, source_url, course_access_code, submission_scope, report_status, revised_link, document_rubrics(rubric:rubrics(id, title, rubric_items(id)))')
     .eq('id', documentId)
     .single()
 
@@ -528,18 +528,12 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
   // independently of authorship so a coordinator who also authored the document
   // still gets the coordinator view — seeing pending reviews and able to
   // approve/return them — rather than being locked into the author view.
-  const { data: viewer } = await supabase
-    .from('users')
-    .select('roles, institution')
-    .eq('id', user.id)
-    .single()
-
-  const viewerRoles = (viewer?.roles ?? []) as string[]
-  const authorInstitution = (doc.author as { institution: string | null } | null)?.institution
-  const isCoordinator =
-    viewerRoles.includes('coordinator') &&
-    !!viewer?.institution &&
-    viewer.institution === authorInstitution
+  // The database decides who manages the book, as it does for reading the reviews.
+  // Not in the generated types yet, hence the casts.
+  const { data: manages, error: managesError } = await supabase
+    .rpc('is_org_coordinator_for_document' as never, { p_document_id: documentId } as never)
+  if (managesError) throw managesError
+  const isCoordinator = Boolean(manages)
 
   if (!isAuthor && !isCoordinator) {
     // Otherwise the viewer must be a reviewer of this document to see its feedback.

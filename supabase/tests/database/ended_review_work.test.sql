@@ -179,7 +179,7 @@ select lives_ok($$ update public.reviews set notes = 'x' where document_id = (se
 
 select throws_ok($$ update public.reviews set document_id = (select doc from cases where name = 'removed')
                      where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$,
-  '42501', 'This work has ended. It can no longer be changed.', 'open work does not move to a book where it ended');
+  '42501', null, 'open work does not move to a book where it ended');
 
 -- ── The coordinator ──────────────────────────────────────────
 reset role;

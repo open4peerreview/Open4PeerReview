@@ -428,9 +428,7 @@ export async function createDocumentAssignments(
   const taken = new Set((existing ?? []).map(a => a.reviewer_id))
   const newIds = reviewerIds.filter(id => !taken.has(id))
   if (newIds.length > 0) {
-    // All or none. Once the per-rubric key is in place, the database skips anyone assigned at the
-    // same moment by another request. Until then the old unique key refuses the whole insert, so
-    // the coordinator sees an error and can assign again.
+    // All or none. The database skips anyone assigned at the same moment by another request.
     const { error } = await supabase
       .from('document_assignments')
       .insert(newIds.map(reviewerId => ({ document_id: documentId, reviewer_id: reviewerId, assigned_by: assignedBy })))
@@ -846,9 +844,9 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   const assignmentsResult = managedDocIds.length > 0
     ? await supabase
         .from('document_assignments')
-        .select('document_id, decline_note, declined_at, removed_at, cancelled_at, reviewer:users!reviewer_id ( id, display_name, email )')
+        .select('document_id, decline_note, declined_at, reviewer:users!reviewer_id ( id, display_name, email )')
         .in('document_id', managedDocIds)
-    : { data: [] as { document_id: string; decline_note: string | null; declined_at: string | null; removed_at: string | null; cancelled_at: string | null; reviewer: { id: string; display_name: string | null; email: string } | null }[], error: null }
+    : { data: [] as { document_id: string; decline_note: string | null; declined_at: string | null; reviewer: { id: string; display_name: string | null; email: string } | null }[], error: null }
 
   const allSubjectMatters = [...new Set((subjectMattersResult.data ?? []).map(d => d.subject_matter).filter(Boolean))]
 

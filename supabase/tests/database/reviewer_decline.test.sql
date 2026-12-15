@@ -10,7 +10,7 @@ insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000b002', 'decline-one@example.test'),
   ('00000000-0000-0000-0000-00000000b003', 'decline-two@example.test');
 
--- c1: both reviewers assigned. c2: reviewer one already started. c3: for auto-decline.
+-- c1: both reviewers assigned. c2: reviewer one already started. c3: one accepts.
 insert into public.documents (id, author_id, title, coordinator_released_at)
 select ('00000000-0000-0000-0000-00000000c00' || n)::uuid, '00000000-0000-0000-0000-00000000b001', 'Book ' || n, now()
 from generate_series(1, 3) n;
@@ -102,7 +102,7 @@ select is(
   (select coordinator_released_at from public.documents where id = '00000000-0000-0000-0000-00000000c001'),
   null, 'once everyone declined, the document goes back to the coordinator');
 
--- Accepting still declines the other reviewers automatically.
+-- Accepting leaves the other reviewers as they are.
 set local role authenticated;
 select lives_ok(
   $$ insert into public.document_acceptances (document_id, reviewer_id)
@@ -112,11 +112,10 @@ reset role;
 select is(
   (select decline_note from public.document_assignments
    where document_id = '00000000-0000-0000-0000-00000000c003' and reviewer_id = '00000000-0000-0000-0000-00000000b002'),
-  'Automatically declined — another reviewer accepted this document',
-  'and the other reviewer is declined automatically');
+  null, 'and the other reviewer is still asked');
 select isnt(
   (select coordinator_released_at from public.documents where id = '00000000-0000-0000-0000-00000000c003'),
-  null, 'without taking the document back from the one who accepted');
+  null, 'and the document stays released');
 
 select * from finish();
 rollback;

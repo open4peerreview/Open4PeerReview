@@ -3,6 +3,7 @@ import { getCoordinatorDashboardData } from '@/lib/supabase/queries'
 import { EXPERT_DOMAIN_LABELS, CC_LICENSE_LABELS } from '@/types'
 import type { ExpertDomain } from '@/types'
 import { getHostname } from '@/lib/oer-platform'
+import { openAssigneesByDoc, type LegacyAssignmentRow } from '@/lib/coordinator/legacyAssignees'
 import type { AssignmentDocShape, ReviewDocShape } from './LegacyCoordinatorDashboardClient'
 import { LegacyCoordinatorDashboardClient } from './LegacyCoordinatorDashboardClient'
 
@@ -58,15 +59,8 @@ export async function LegacyCoordinatorDashboard() {
 
   const rubricMap = new Map(rubricsList.map(r => [r.id, r.title]))
 
-  // Active (non-declined) assignments by document
-  const assignmentsByDoc = new Map<string, { id: string; display_name: string | null; email: string }[]>()
-  for (const a of assignments) {
-    const reviewer = a.reviewer as { id: string; display_name: string | null; email: string } | null
-    if (!reviewer || (a as { declined_at?: string | null }).declined_at) continue
-    const list = assignmentsByDoc.get(a.document_id) ?? []
-    list.push({ id: reviewer.id, display_name: reviewer.display_name, email: reviewer.email })
-    assignmentsByDoc.set(a.document_id, list)
-  }
+  // Reviewers with open work, by document
+  const assignmentsByDoc = openAssigneesByDoc(assignments as LegacyAssignmentRow[])
 
   // ── Need Assignment bucket ────────────────────────────────────────────────
   const needAssignmentDocs: AssignmentDocShape[] = pending.map(doc => ({

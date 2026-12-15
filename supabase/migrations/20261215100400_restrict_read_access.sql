@@ -1,8 +1,6 @@
 -- Coordinator dashboard, schema step 3, part C, file 2 of 2: who can read what.
 --
--- Until now every signed-in user could read every person (with their email),
--- every book, and every uploaded PDF; the PDFs also without signing in, for
--- anyone who had the link. After this:
+-- Who can read what after this:
 --
 --   documents, document_rubrics: the author; a coordinator who manages the
 --     book; reviewers with an open assignment, and anyone with a review on it;
@@ -17,10 +15,6 @@
 --     for, nobody can replace the file: it is in the submitter's folder. If the
 --     submitter's account is deleted, nobody can open it any more.
 --     A book only uses files its author, or who submitted it for them, uploaded.
---
--- A coordinator can assign anyone whose id they know, and then reads that
--- person's email. Reviewers see documents.author_email of a book that still
--- waits for its author to join; only the coordinator API makes such books.
 --
 -- Run it AFTER the app code of the same change is live: the old pages would
 -- show shorter lists and "Unknown" names, without an error.

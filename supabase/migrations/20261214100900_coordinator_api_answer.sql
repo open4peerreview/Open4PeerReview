@@ -17,6 +17,10 @@
 -- Test: supabase/tests/database/coordinator_answer.test.sql
 -- Adds functions and two triggers. Safe to run more than once.
 
+-- Creating the triggers briefly blocks accepting and declining. Give up rather
+-- than queue reviewers' answers behind a long transaction.
+set local lock_timeout = '5s';
+
 -- The caller's assignments on a book that wait for an answer, as the
 -- dashboard shows them; CONFLICT if there are none or the cycle is closed. The
 -- caller has locked the book. Not callable by clients.

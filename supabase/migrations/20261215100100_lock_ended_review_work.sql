@@ -7,9 +7,9 @@
 --
 --   1. refuses saving a review, its scores, comments, annotations and
 --      submissions once the work has ended;
---   2. skips starting one: a new review, or one made ahead of time ('assigned').
---      Skipped, not refused, because the old accept starts every rubric of the
---      book in one request, and the rubrics still open must go through;
+--   2. refuses creating a review for it, and skips starting one made ahead of
+--      time ('assigned'). Skipped, not refused, because the old accept starts
+--      every rubric of the book in one request, and the open ones must go through;
 --   3. refuses changing score comments after the review is submitted, as scores
 --      and annotations already do;
 --   4. keeps reviews.started_at out of clients' hands;
@@ -75,7 +75,7 @@ begin
   if tg_op = 'INSERT' then
     new.started_at := null;
     if public.review_work_ended(new.document_id, new.rubric_id, new.reviewer_id) then
-      return null;
+      raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
     end if;
     return new;
   end if;
@@ -100,7 +100,9 @@ $$;
 
 revoke execute on function public.guard_ended_review() from public, anon, authenticated;
 
-create or replace trigger trg_guard_ended_review
+-- The name puts it after trg_guard_review_assignment (triggers run by name),
+-- whose message for a reviewer without an assignment is more exact.
+create or replace trigger trg_guard_review_ended
   before insert or update on public.reviews
   for each row
   execute function public.guard_ended_review();

@@ -114,7 +114,7 @@ erDiagram
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 
-**Ended work.** `review_work_ended(document, rubric, reviewer)` is true when the cycle is closed, or when every assignment the reviewer has for that rubric was declined, removed or cancelled. Triggers on `reviews`, `review_scores`, `score_comments`, `annotations` and `review_rubric_submissions` then refuse client writes, and skip starting the review. Drafts are kept. The coordinator API functions are not checked.
+**Ended work.** `review_work_ended(document, rubric, reviewer)` is true when the cycle is closed, or when every assignment the reviewer has for that rubric was declined, removed or cancelled. Triggers on `reviews`, `review_scores`, `score_comments`, `annotations` and `review_rubric_submissions` then refuse client writes, and skip starting a review made ahead of time. Drafts are kept. The coordinator API functions are not checked.
 
 ---
 

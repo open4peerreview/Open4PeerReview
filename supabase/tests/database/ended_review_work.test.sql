@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(40);
 
 insert into public.institutions (id, name) values ('00000000-0000-0000-0000-0000000ec001', 'Ended College');
 insert into auth.users (id, email) values
@@ -137,13 +137,16 @@ set local role authenticated;
 select pg_temp.act_as('00000000-0000-0000-0000-0000000eb002');
 select lives_ok(
   $$ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
-     select doc, auth.uid(), rubric, 'in_progress' from cases
-     on conflict (document_id, rubric_id, reviewer_id) do nothing $$,
-  'creating reviews in one request does not fail either');
-select set_eq(
-  $$ select c.name from cases c join public.reviews r on r.document_id = c.doc $$,
-  $$ values ('open'), ('no assignment'), ('asked again'), ('submitted') $$,
-  'and makes none for ended work');
+     select doc, auth.uid(), rubric, 'in_progress' from cases where name in ('open', 'asked again') $$,
+  'a review is created for open work');
+select throws_ok(
+  $$ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+     select doc, auth.uid(), rubric, 'in_progress' from cases where name = 'removed' $$,
+  '42501', null, 'and not for ended work');
+select throws_ok(
+  $$ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+     select doc, auth.uid(), rubric, 'in_progress' from cases where name = 'closed' $$,
+  '42501', null, 'nor on a closed cycle');
 
 -- ── started_at ───────────────────────────────────────────────
 select throws_ok(

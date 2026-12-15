@@ -59,8 +59,7 @@ Status: Author, Reviewer, and the Torus extension paths are built. The Coordinat
 | Item | Why it matters | Priority |
 | --- | --- | --- |
 | Some backend functions can be called by signed-out users | Should be limited to internal use | High |
-| File storage for submissions and reviewer screenshots is set to public-by-link | Unpublished drafts and screenshots are readable by anyone with the URL. Decide whether that's intended; if not, switch to private with time-limited links. | High |
-| Any signed-in user can read all documents and all user profiles (including emails) | Fine for a small pilot; probably not for a larger rollout. Scope reads to authors, assigned reviewers, and same-institution coordinators. | High |
+| Reviewer screenshots are public-by-link | Screenshots are readable by anyone with the URL. Uploaded PDFs use time-limited links since `20261215100400`; the extension saves a permanent link for each screenshot, so this needs a change there. | High |
 | Two sources of "what role is this person" (an older single-role field and the newer multi-role list) | They can disagree, and access rules may follow the wrong one | Medium |
 | Functions without a pinned search path; leaked-password protection is off | Standard hardening | Medium |
 | The data-query (GraphQL) endpoint exposes the table list | Disable if unused | Medium |

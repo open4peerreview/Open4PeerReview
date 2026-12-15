@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(43);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -81,12 +81,18 @@ select is((select count(*)::int from public.document_rubrics), 1, 'and its rubri
 select pg_temp.act_as('006');
 select is(pg_temp.books(), 'College book, Public book', 'work begun without an assignment keeps its books');
 
--- An ended assignment: the reviewer still reads the book their draft is about.
+-- An ended assignment.
 reset role;
 update public.document_assignments set removed_at = now() where reviewer_id = '00000000-0000-0000-0000-0000000ab002';
 set local role authenticated;
 select pg_temp.act_as('002');
-select is(pg_temp.books(), 'College book', 'a removed reviewer still reads the book');
+select is(pg_temp.books(), '', 'a reviewer removed before starting no longer reads the book');
+reset role;
+insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+  select '00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ab002', id, 'in_progress'
+    from public.rubrics where is_preset order by title limit 1;
+set local role authenticated;
+select is(pg_temp.books(), 'College book', 'one removed later keeps the book their draft is about');
 
 -- ── Coordinators ─────────────────────────────────────────────
 select pg_temp.act_as('003');
@@ -109,6 +115,15 @@ select is(pg_temp.books(), '', 'someone without work reads no books');
 select is(pg_temp.people(), '005', 'and only their own profile');
 select is(pg_temp.files(), '', 'and no files');
 select is((select count(*)::int from public.college_submitted_links()), 0, 'and no links');
+select throws_ok(
+  $$ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+     select '00000000-0000-0000-0000-0000000ad001', auth.uid(), id, 'assigned' from public.rubrics where is_preset order by title limit 1 $$,
+  '42501', null, 'and cannot add a review to get at a book');
+insert into public.documents (author_id, title, submission_scope, file_type, storage_path)
+  values (auth.uid(), 'Borrowed path', '{public}', 'pdf', '00000000-0000-0000-0000-0000000ab001/1.pdf');
+select is(pg_temp.files(), '', 'nor point a book of their own at someone else''s file');
+delete from public.documents where title = 'Borrowed path';
+select is(pg_temp.books(), '', 'and still reads no books');
 select ok((select array_agg(s) from public.used_subject_matters() s) @> '{Read subject,Read public subject}', 'the form still suggests everyone''s subjects');
 select ok(not 'Read draft subject' in (select public.used_subject_matters()), 'but not those of drafts');
 select lives_ok(

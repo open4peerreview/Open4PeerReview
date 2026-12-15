@@ -21,8 +21,13 @@
 -- the PDF first, so a refusal would leave a book under review without its file.
 -- Wait until pages opened before the deploy are closed, for example a day: they
 -- submit first and save the rubrics after, which is refused here, and the book
--- stays without rubrics. For the same reason, before rolling the app back:
+-- stays without rubrics.
+-- Prefer fixing forward to rolling the app back: the old app then submits without
+-- rubrics and removes the PDF of a book it cannot delete. If it must be rolled
+-- back, first run
 --   drop trigger trg_guard_author_book_rubrics on public.document_rubrics;
+-- and keep the other trigger: without it the old app deletes the reviews too.
+-- The PDF is then only safe once 20261215100400 has run.
 -- Otherwise it uses only tables and functions from the baseline, so it can run
 -- before or after the other coordinator migrations.
 -- Test: supabase/tests/database/author_book_guards.test.sql

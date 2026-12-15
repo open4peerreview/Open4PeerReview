@@ -5,6 +5,9 @@ import { submitOpenStaxLink, submitTorusLink, submitWithRubrics } from '@/lib/su
 let writes: string[]
 let failRubrics: boolean
 let draftGone: boolean
+let isDraft: boolean
+let update: 'ok' | 'refused' | 'reply lost'
+let checkFails: boolean
 
 const supabase = {
   auth: { getUser: async () => ({ data: { user: { id: 'author-1' } } }) },
@@ -18,9 +21,10 @@ const supabase = {
     },
     update: (row: { is_draft?: boolean }) => {
       writes.push(`update ${table} draft=${row.is_draft}`)
-      return { eq: async () => ({ error: null }) }
+      if (update !== 'refused') isDraft = row.is_draft ?? isDraft
+      return { eq: async () => ({ error: update === 'ok' ? null : new Error(update) }) }
     },
-    select: () => ({ eq: async () => ({ data: draftGone ? [] : [{ id: 'doc-1' }], error: null }) }),
+    select: () => ({ eq: async () => ({ data: checkFails ? null : draftGone ? [] : [{ is_draft: isDraft }], error: checkFails ? new Error('500') : null }) }),
     delete: () => ({ eq: async () => { writes.push(`delete ${table}`); return { error: null } } }),
   }),
 } as unknown as Parameters<typeof submitWithRubrics>[0]
@@ -34,7 +38,7 @@ const torus = { ...book, courseAccessCode: null }
 
 const inOrder = ['insert documents draft=true', 'delete document_rubrics', 'insert document_rubrics', 'update documents draft=false']
 
-beforeEach(() => { writes = []; failRubrics = false; draftGone = false })
+beforeEach(() => { writes = []; failRubrics = false; draftGone = false; isDraft = true; update = 'ok'; checkFails = false })
 
 describe('submitting a new book', () => {
   it('saves the rubrics of a web page before it is submitted', async () => {
@@ -57,6 +61,28 @@ describe('submitting a new book', () => {
     draftGone = true
     failRubrics = refused
     await expect(submitTorusLink(supabase, torus)).rejects.toThrow('no longer exists')
+  })
+
+  it('leaves a draft when the last step is refused', async () => {
+    update = 'refused'
+    await expect(submitTorusLink(supabase, torus)).rejects.toThrow('A copy is saved under Drafts')
+  })
+
+  // Reporting these as failed would make the author submit a second book.
+  it('counts as submitted when only the reply to the last step was lost', async () => {
+    update = 'reply lost'
+    expect((await submitTorusLink(supabase, torus)).is_draft).toBe(false)
+  })
+
+  it('counts as submitted when only the check afterwards fails', async () => {
+    checkFails = true
+    expect((await submitTorusLink(supabase, torus)).is_draft).toBe(false)
+  })
+
+  it('says so when the author was signed out halfway', async () => {
+    draftGone = true
+    await expect(submitWithRubrics(Object.assign(Object.create(supabase), { auth: { getUser: async () => ({ data: { user: null } }) } }), 'doc-1', []))
+      .rejects.toThrow('You were signed out')
   })
 
   it('keeps a draft a draft', async () => {

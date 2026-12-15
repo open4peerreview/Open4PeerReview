@@ -262,11 +262,16 @@ export async function submitWithRubrics(supabase: Client, documentId: string, ru
     failed = true
   }
 
-  // A draft deleted in another window gives no error above, or an unclear one.
-  const { data, error } = await supabase.from('documents').select('id').eq('id', documentId)
-  if (data?.length === 0) throw new Error('This draft no longer exists. Please submit it again.')
-  if (failed) throw new Error('The book was not submitted. A copy is saved under Drafts.')
-  if (error) throw error
+  // The book itself says whether it was submitted: a reply can get lost after the
+  // update, and an update of a draft deleted in another window gives no error.
+  const { data, error } = await supabase.from('documents').select('is_draft').eq('id', documentId)
+  if (!error && data.length === 0) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('You were signed out before the book was submitted. Sign in and look under Drafts.')
+    throw new Error('This draft no longer exists. Please submit it again.')
+  }
+  const submitted = error ? !failed : !data[0].is_draft
+  if (!submitted) throw new Error('The book was not submitted. A copy is saved under Drafts.')
 }
 
 /** Insert a document row for an OLI Torus course link */

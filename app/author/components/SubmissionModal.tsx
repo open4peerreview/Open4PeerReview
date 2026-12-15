@@ -466,6 +466,7 @@ export function SubmissionModal({
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed. Please try again.')
+      router.refresh() // a copy may be under Drafts now
     } finally {
       setLoading(false)
     }

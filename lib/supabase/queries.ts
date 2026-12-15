@@ -635,13 +635,12 @@ export async function getCoordinatorDashboardData(supabase: Client) {
 
   const { data: coordProfile } = await supabase
     .from('users')
-    .select('institution, institution_id' as 'institution')
+    .select('institution, institution_id')
     .eq('id', user.id)
     .single()
 
   const institution = coordProfile?.institution ?? null
-  // Not in the generated types yet, hence the cast.
-  const institutionId = (coordProfile as { institution_id?: string | null } | null)?.institution_id ?? null
+  const institutionId = coordProfile?.institution_id ?? null
 
   const [membersResult, docsResult, rubricsResult, linksResult] = await Promise.all([
     institution
@@ -661,7 +660,7 @@ export async function getCoordinatorDashboardData(supabase: Client) {
             document_rubrics ( rubric:rubrics ( id, title ) ),
             reviews ( id, status, coordinator_approval, submitted_at, rubric_id, reviewer:users!reviewer_id ( id, display_name, email ) )
           `)
-          .eq('managing_institution_id' as never, institutionId as never)
+          .eq('managing_institution_id', institutionId)
           .order('created_at', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
     supabase.from('rubrics').select('id, title').order('title'),
@@ -671,8 +670,8 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   if (membersResult.error) throw membersResult.error
   if (docsResult.error) throw docsResult.error
 
-  // The college that manages a book, not the author's current college: it decides
-  // who can act on the book.
+  // The college that manages the book, as the database checks it. Not the author's
+  // college today: an author who moved would take the book out of the coordinator's list.
   const allOrgDocs = docsResult.data ?? []
 
   const coordinatorUserId = user.id

@@ -6,10 +6,14 @@
 -- own and not submitted. For anyone but the database owner, this migration:
 --
 --   1. refuses saving a review, its scores, comments, annotations and
---      submissions once the work has ended;
+--      submissions once the work has ended, also when they are sent to another,
+--      open review of the same reviewer;
 --   2. refuses creating a review for it, and skips starting one made ahead of
 --      time ('assigned'). Skipped, not refused, because the old accept starts
---      every rubric of the book in one request, and the open ones must go through;
+--      every rubric of the book in one request, and the open ones must go through.
+--      (Its insert before that sends only the assigned rubrics since #101.)
+--      A review also stays on its book, rubric and reviewer, as 20261214210000
+--      says too: its approval would move along with it;
 --   3. refuses changing score comments after the review is submitted, as scores
 --      and annotations already do;
 --   4. keeps reviews.started_at out of clients' hands;
@@ -17,16 +21,25 @@
 --   6. answers an assign call from someone who does not manage the book the
 --      same way whether or not that reviewer is already assigned;
 --   7. keeps an approval when a reviewer empties it, not only when they set it
---      back to pending.
+--      back to pending;
+--   8. keeps declined_at and decline_note out of clients' hands: a coordinator
+--      who also reviews could reopen work they declined.
 --
 -- Work has ended when the book's cycle is closed, or when the reviewer has
 -- assignments for that book and rubric and none is open. Work begun without an
--- assignment is not ended. The coordinator API functions run as the database
+-- assignment is not ended. The book's coordinator is only stopped by a closed
+-- cycle: refusing more would tell others that a reviewer was removed, and they
+-- can still approve or return what was written before. The coordinator API functions run as the database
 -- owner and make their own checks.
 --
 -- A save sent at the same moment as a removal can still go through; the next
 -- one is refused. Waiting for the book here could deadlock with the API, which
 -- locks the book before the review.
+--
+-- Before running it on a project, count the reviews with work whose assignments
+-- have all ended (Coordinator Dashboard Planning/21_SQL_Run_List.md). The trigger
+-- that 20261214100400 replaced declined everyone else when one reviewer accepted;
+-- such a reviewer cannot save any more after this file.
 --
 -- Needs 20261214100400 (guard_whole_book_assignment), 20261214100500
 -- (keep_review_approval) and 20261215100000.
@@ -89,10 +102,8 @@ begin
     end if;
     raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
   end if;
-  -- Open work does not move to a book or rubric where the reviewer's work has ended.
-  if (new.document_id, new.rubric_id, new.reviewer_id) is distinct from (old.document_id, old.rubric_id, old.reviewer_id)
-     and public.review_work_ended(new.document_id, new.rubric_id, new.reviewer_id) then
-    raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
+  if (new.document_id, new.rubric_id, new.reviewer_id) is distinct from (old.document_id, old.rubric_id, old.reviewer_id) then
+    raise exception 'A review cannot move to another book, rubric or reviewer.' using errcode = '42501';
   end if;
   return new;
 end;
@@ -100,7 +111,7 @@ $$;
 
 revoke execute on function public.guard_ended_review() from public, anon, authenticated;
 
--- The name puts it after trg_guard_review_assignment (triggers run by name),
+-- The name puts it after trg_guard_review_assignment of 20261214210000 (triggers run by name),
 -- whose message for a reviewer without an assignment is more exact.
 create or replace trigger trg_guard_review_ended
   before insert or update on public.reviews
@@ -109,26 +120,49 @@ create or replace trigger trg_guard_review_ended
 
 -- ── What a review holds ──────────────────────────────────────
 
+-- As the owner: clients only read the items of preset rubrics.
+create or replace function public.rubric_of_item(p_rubric_item_id uuid)
+  returns uuid
+  language sql
+  stable
+  security definer
+  set search_path = ''
+as $$
+  select i.rubric_id from public.rubric_items i where i.id = p_rubric_item_id;
+$$;
+
+revoke execute on function public.rubric_of_item(uuid) from public, anon;
+grant execute on function public.rubric_of_item(uuid) to authenticated;
+
 create or replace function public.guard_ended_review_content()
   returns trigger
   language plpgsql
   set search_path = ''
 as $$
 declare
-  v_review public.reviews;
+  v_review  public.reviews;
+  v_rows    jsonb[] := array_remove(array[case when tg_op <> 'INSERT' then to_jsonb(old) end,
+                                          case when tg_op <> 'DELETE' then to_jsonb(new) end], null);
+  v_rubrics uuid[]; -- of the rows themselves: the console can save one rubric's work under another's review
 begin
   if current_user in ('postgres', 'supabase_admin', 'service_role') then
     return coalesce(new, old);
   end if;
 
+  select array_agg(coalesce((r ->> 'rubric_id')::uuid, public.rubric_of_item((r ->> 'rubric_item_id')::uuid)))
+    into v_rubrics from unnest(v_rows) r;
+
   -- Runs as the caller. A review they cannot see is refused by the row level
   -- security of the table itself.
   for v_review in
     select * from public.reviews r
-     where r.id = case when tg_op = 'INSERT' then new.review_id else old.review_id end
-        or (tg_op = 'UPDATE' and r.id = new.review_id)
+     where r.id in (select (x ->> 'review_id')::uuid from unnest(v_rows) x)
   loop
-    if public.review_work_ended(v_review.document_id, v_review.rubric_id, v_review.reviewer_id) then
+    if exists (
+      select 1 from unnest(v_rubrics || v_review.rubric_id) g(rubric)
+       where g.rubric is not null
+         and public.review_work_ended(v_review.document_id, g.rubric, v_review.reviewer_id)
+    ) then
       raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';
     end if;
     if tg_table_name = 'score_comments' and v_review.status = 'submitted' then
@@ -215,3 +249,33 @@ end;
 $$;
 
 revoke execute on function public.keep_review_approval() from public, anon, authenticated;
+
+-- ── A decline stays ──────────────────────────────────────────
+-- No page or extension call writes these columns. Declining goes through
+-- review_declines or the API, which run as the owner.
+
+create or replace function public.guard_assignment_decline()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user in ('postgres', 'supabase_admin', 'service_role') then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.declined_at := null;
+    new.decline_note := null;
+  elsif (new.declined_at, new.decline_note) is distinct from (old.declined_at, old.decline_note) then
+    raise exception 'Only the reviewer can decline, and a decline cannot be changed.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_assignment_decline() from public, anon, authenticated;
+
+create or replace trigger trg_guard_assignment_decline
+  before insert or update on public.document_assignments
+  for each row
+  execute function public.guard_assignment_decline();

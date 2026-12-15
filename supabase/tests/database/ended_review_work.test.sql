@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(40);
+select plan(48);
 
 insert into public.institutions (id, name) values ('00000000-0000-0000-0000-0000000ec001', 'Ended College');
 insert into auth.users (id, email) values
@@ -177,9 +177,30 @@ select throws_ok($$ update public.reviews set notes = 'x' where id = '00000000-0
 select lives_ok($$ update public.reviews set notes = 'x' where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$,
   'and the other still saves');
 
+-- The console saves under the open review when the other rubric has no row.
+create function pg_temp.ended_item() returns uuid language sql as $$
+  select id from public.rubric_items where rubric_id = (select rubric_id from public.reviews where id = '00000000-0000-0000-0000-0000000ee099') order by id limit 1 $$;
+create function pg_temp.open_review() returns uuid language sql as $$
+  select id from public.reviews where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$;
+select throws_ok($$ insert into public.review_scores (review_id, rubric_item_id, score) values (pg_temp.open_review(), pg_temp.ended_item(), 'exemplifies') $$,
+  '42501', 'This work has ended. It can no longer be changed.', 'a score for the ended rubric is not saved under the open review');
+select throws_ok($$ insert into public.annotations (review_id, rubric_item_id, anchor, body) values (pg_temp.open_review(), pg_temp.ended_item(), '{"type":"bbox"}', 'x') $$,
+  '42501', null, 'nor an annotation');
+select throws_ok($$ insert into public.review_rubric_submissions (review_id, rubric_id)
+                     select pg_temp.open_review(), rubric_id from public.reviews where id = '00000000-0000-0000-0000-0000000ee099' $$,
+  '42501', null, 'nor its submission');
+select lives_ok($$ insert into public.annotations (review_id, rubric_item_id, anchor, body)
+                     select pg_temp.open_review(), item, '{"type":"bbox"}', 'x' from cases where name = 'open' $$,
+  'an annotation on the open rubric still is');
+select throws_ok($$ update public.annotations set rubric_item_id = pg_temp.ended_item() where review_id = pg_temp.open_review() $$,
+  '42501', null, 'and cannot be linked to the ended rubric');
+
 select throws_ok($$ update public.reviews set document_id = (select doc from cases where name = 'removed')
                      where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099' $$,
   '42501', null, 'open work does not move to a book where it ended');
+select throws_ok($$ update public.reviews set document_id = (select doc from cases where name = 'submitted')
+                     where id = pg_temp.open_review() $$,
+  '42501', 'A review cannot move to another book, rubric or reviewer.', 'or to any other book');
 
 -- ── The coordinator ──────────────────────────────────────────
 reset role;
@@ -254,6 +275,15 @@ update public.reviews set coordinator_approval = null
 select is((select coordinator_approval from public.reviews
             where document_id = (select doc from cases where name = 'open') and id <> '00000000-0000-0000-0000-0000000ee099'),
   'approved', 'a reviewer cannot empty an approval');
+
+-- ── A decline stays ──────────────────────────────────────────
+reset role;
+update public.users set roles = '{coordinator,reviewer}' where id = '00000000-0000-0000-0000-0000000eb002';
+set local role authenticated;
+select throws_ok(
+  $$ update public.document_assignments set declined_at = null where document_id = (select doc from cases where name = 'declined') $$,
+  '42501', 'Only the reviewer can decline, and a decline cannot be changed.', 'a coordinator who also reviews cannot reopen work they declined');
+select isnt((select declined_at from public.document_assignments where document_id = (select doc from cases where name = 'declined')), null, 'and it stays declined');
 
 reset role;
 -- ── The coordinator API is not checked ───────────────────────

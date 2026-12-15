@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(29);
 
 insert into public.districts (id, name) values ('00000000-0000-0000-0000-00000000c0d1', 'Rules District');
 insert into public.institutions (id, name, district_id) values
@@ -103,6 +103,21 @@ select pg_temp.act_as('00000000-0000-0000-0000-00000000c103');
 select ok(public.is_org_coordinator_for_document('00000000-0000-0000-0000-00000000f001'), 'the author moves to college B: college A keeps the book');
 select pg_temp.act_as('00000000-0000-0000-0000-00000000c104');
 select ok(not public.is_org_coordinator_for_document('00000000-0000-0000-0000-00000000f001'), 'and college B does not get it');
+
+-- ── An author without a college, who joins one later ─────────
+reset role;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-00000000c108', 'rules-author-2@example.test');
+set local role authenticated;
+select pg_temp.act_as('00000000-0000-0000-0000-00000000c108');
+insert into public.documents (id, author_id, title, submission_scope, is_draft) values
+  ('00000000-0000-0000-0000-00000000f003', auth.uid(), 'Sent before joining', '{organization}', false),
+  ('00000000-0000-0000-0000-00000000f004', auth.uid(), 'Pool book',           '{public}',       false);
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-00000000f003'), null, 'a book of an author without a college has no managing college');
+update public.users set institution = 'Rules College B' where id = auth.uid();
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-00000000f003'), '00000000-0000-0000-0000-00000000c002', 'it gets one when the author joins a college');
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-00000000f004'), null, 'a pool book does not');
+update public.users set institution = 'Rules College A' where id = auth.uid();
+select is((select managing_institution_id from public.documents where id = '00000000-0000-0000-0000-00000000f003'), '00000000-0000-0000-0000-00000000c002', 'and it stays there when the author moves');
 
 -- ── Access that ended ────────────────────────────────────────
 reset role;

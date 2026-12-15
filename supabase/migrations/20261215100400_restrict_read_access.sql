@@ -12,7 +12,12 @@
 --     names from person_names().
 --   uploaded PDFs: whoever can read the book, and the uploader. The bucket is
 --     private: the app always makes signed links. An uploader cannot replace
---     or delete the PDF of a book under review.
+--     or delete the PDF of a book under review, or point the book at another file.
+--     A book only uses files its author, or who submitted it for them, uploaded.
+--
+-- A coordinator can assign anyone whose id they know, and then reads that
+-- person's email. Reviewers see documents.author_email of a book that still
+-- waits for its author to join; only the coordinator API makes such books.
 --
 -- Run it AFTER the app code of the same change is live: the old pages would
 -- show shorter lists and "Unknown" names, without an error.
@@ -30,6 +35,12 @@ begin
     raise exception 'Run 20261214210000_guard_review_assignment.sql first.';
   end if;
 end $$;
+
+-- The rules below look up a book's assignments for every book read, and a file's
+-- book for every PDF link. At 2,000 books a link took seconds without these.
+create index if not exists document_assignments_document_reviewer
+  on public.document_assignments (document_id, reviewer_id);
+create index if not exists documents_storage_path on public.documents (storage_path);
 
 -- The author is not listed: the policy compares author_id itself, because a
 -- function does not see a row that is just being inserted.
@@ -78,7 +89,7 @@ as $$
   select exists (select 1 from public.documents d
                    join public.reviews r on r.document_id = d.id
                   where d.storage_path = p_storage_path
-                    and split_part(p_storage_path, '/', 1) = d.author_id::text
+                    and split_part(p_storage_path, '/', 1) in (d.author_id::text, d.submitted_by::text)
                     and r.status in ('in_progress', 'submitted'));
 $$;
 
@@ -117,15 +128,16 @@ update storage.buckets set public = false where id = 'documents' and public;
 
 drop policy if exists "storage: authenticated read" on storage.objects;
 drop policy if exists "storage: read with book" on storage.objects;
--- The file must be in the author's own folder: otherwise someone could write
--- another person's file path into a book of their own and read it.
+-- The file must be in the folder of the author, or of who submitted the book for
+-- them: otherwise someone could write another person's file path into a book of
+-- their own and read it. Clients cannot set submitted_by.
 create policy "storage: read with book" on storage.objects
   for select to authenticated
   using (bucket_id = 'documents'
          and ((storage.foldername(name))[1] = auth.uid()::text
               or exists (select 1 from public.documents d
                           where d.storage_path = objects.name
-                            and (storage.foldername(objects.name))[1] = d.author_id::text)));
+                            and (storage.foldername(objects.name))[1] in (d.author_id::text, d.submitted_by::text))));
 
 drop policy if exists "storage: owner delete" on storage.objects;
 create policy "storage: owner delete" on storage.objects
@@ -138,3 +150,66 @@ create policy "storage: owner update" on storage.objects
   for update to authenticated
   using (bucket_id = 'documents' and (storage.foldername(name))[1] = auth.uid()::text
          and not public.file_in_review(name));
+
+-- Web page snapshots have no folder; uploaded PDFs are in the uploader's.
+create or replace function public.guard_document_file()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user in ('postgres', 'supabase_admin', 'service_role')
+     or (tg_op = 'UPDATE' and new.storage_path is not distinct from old.storage_path) then
+    return new;
+  end if;
+  if new.storage_path like '%/%' and split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text then
+    raise exception 'A book can only use a file you uploaded.' using errcode = '42501';
+  end if;
+  if tg_op = 'UPDATE' and public.file_in_review(old.storage_path) then
+    raise exception 'The PDF of a book under review cannot change.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_document_file() from public, anon, authenticated;
+
+create or replace trigger trg_guard_document_file
+  before insert or update on public.documents
+  for each row
+  execute function public.guard_document_file();
+
+-- As in the baseline, plus the path check. The extension calls it for the
+-- reviewer and always sends 'torus/<book id>/'. Any other path would let a
+-- reviewer read another file of the author through this book.
+create or replace function public.update_torus_document_pages(p_document_id uuid, p_storage_path text, p_page_entry jsonb)
+  returns void
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from public.reviews
+     where document_id = p_document_id
+       and reviewer_id = auth.uid()
+       and status in ('assigned', 'in_progress')
+  ) then
+    raise exception 'Access denied: no active review for this document';
+  end if;
+  if not starts_with(p_storage_path, 'torus/' || p_document_id || '/') then
+    raise exception 'Access denied: not a path of this document';
+  end if;
+
+  -- Sets storage_path if it is empty, and replaces the entry with the same URL.
+  update public.documents
+     set storage_path = coalesce(storage_path, p_storage_path),
+         pages = coalesce(
+           (select jsonb_agg(p)
+              from jsonb_array_elements(coalesce(pages, '[]'::jsonb)) as p
+             where p ->> 'url' != (p_page_entry ->> 'url')),
+           '[]'::jsonb
+         ) || jsonb_build_array(p_page_entry)
+   where id = p_document_id;
+end;
+$$;

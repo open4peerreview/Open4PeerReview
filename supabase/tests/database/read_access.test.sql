@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(59);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -142,10 +142,15 @@ select throws_ok(
   $$ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
      select '00000000-0000-0000-0000-0000000ad001', auth.uid(), id, 'assigned' from public.rubrics where is_preset order by title limit 1 $$,
   '42501', null, 'and cannot add a review to get at a book');
-insert into public.documents (author_id, title, submission_scope, file_type, storage_path)
-  values (auth.uid(), 'Borrowed path', '{public}', 'pdf', '00000000-0000-0000-0000-0000000ab001/1.pdf');
-select is(pg_temp.files(), '', 'nor point a book of their own at someone else''s file');
-delete from public.documents where title = 'Borrowed path';
+select throws_ok(
+  $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path)
+     values (auth.uid(), 'Borrowed path', '{public}', 'pdf', '00000000-0000-0000-0000-0000000ab001/1.pdf') $$,
+  '42501', 'A book can only use a file you uploaded.', 'nor point a book of their own at someone else''s file');
+select lives_ok(
+  $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
+     (auth.uid(), 'Own PDF', '{public}', 'pdf', auth.uid() || '/own.pdf'), (auth.uid(), 'Web page', '{public}', 'html', 'abc123.html') $$,
+  'their own file and a web page snapshot are fine');
+delete from public.documents where author_id = auth.uid();
 select is(pg_temp.books(), '', 'and still reads no books');
 select ok((select array_agg(s) from public.used_subject_matters() s) @> '{Read subject,Read public subject}', 'the form still suggests everyone''s subjects');
 select ok(not 'Read draft subject' in (select public.used_subject_matters()), 'but not those of drafts');
@@ -174,6 +179,40 @@ delete from storage.objects where bucket_id = 'documents' and name like '0000000
 select is(pg_temp.files(), '1.pdf', 'the uploader deletes a file, but not the one under review');
 update storage.objects set metadata = '{"replaced": true}' where bucket_id = 'documents' and name like '%ab001/1.pdf';
 select is((select metadata from storage.objects where name like '%ab001/1.pdf'), null, 'or replaces it');
+select throws_ok($$ update public.documents set storage_path = null where id = '00000000-0000-0000-0000-0000000ad001' $$,
+  '42501', 'The PDF of a book under review cannot change.', 'or takes the book off it first');
+select throws_ok($$ update public.documents set storage_path = auth.uid() || '/new.pdf' where id = '00000000-0000-0000-0000-0000000ad001' $$,
+  '42501', null, 'or points the book at another file');
+select lives_ok($$ update public.documents set storage_path = auth.uid() || '/new.pdf' where id = '00000000-0000-0000-0000-0000000ad004' $$,
+  'a book without a review can get another file');
+
+-- ── The reviewer's screenshots path ──────────────────────────
+select pg_temp.act_as('006');
+select throws_ok(
+  $$ select public.update_torus_document_pages('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001/2.pdf', '{"url":"u"}') $$,
+  'P0001', 'Access denied: not a path of this document', 'a reviewer cannot point a book at another file of its author');
+select lives_ok(
+  $$ select public.update_torus_document_pages('00000000-0000-0000-0000-0000000ad002', 'torus/00000000-0000-0000-0000-0000000ad002/', '{"url":"u"}') $$,
+  'what the extension sends is saved');
+
+-- ── A PDF submitted for an author ────────────────────────────
+-- The coordinator uploaded it; the book now belongs to the author.
+reset role;
+insert into storage.objects (bucket_id, name) values ('documents', '00000000-0000-0000-0000-0000000ab003/3.pdf');
+insert into public.documents (id, author_id, submitted_by, managing_institution_id, title, submission_scope, is_draft, file_type, storage_path) values
+  ('00000000-0000-0000-0000-0000000ad005', '00000000-0000-0000-0000-0000000ab005', '00000000-0000-0000-0000-0000000ab003',
+   '00000000-0000-0000-0000-0000000ac001', 'On behalf', '{organization}', false, 'pdf', '00000000-0000-0000-0000-0000000ab003/3.pdf');
+insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+  select '00000000-0000-0000-0000-0000000ad005', '00000000-0000-0000-0000-0000000ab002', id, 'in_progress' from public.rubrics where is_preset order by title limit 1;
+set local role authenticated;
+select pg_temp.act_as('005');
+select is(pg_temp.files(), '3.pdf', 'its author opens it');
+select pg_temp.act_as('002');
+select ok(pg_temp.files() like '%3.pdf%', 'and its reviewer');
+select pg_temp.act_as('003');
+delete from storage.objects where bucket_id = 'documents' and name like '%ab003/3.pdf';
+select ok(pg_temp.files() like '%3.pdf%', 'and who uploaded it cannot delete it during the review');
+select pg_temp.act_as('001');
 reset role;
 delete from public.documents where id = '00000000-0000-0000-0000-0000000ad001';
 set local role authenticated;

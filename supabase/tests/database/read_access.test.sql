@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(64);
+select plan(69);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -27,6 +27,9 @@ insert into public.documents (id, author_id, title, submission_scope, is_draft, 
   ('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001', 'Public book',  '{public}',       false, 'html', null, 'https://public.example.org/a', 'Read public subject', null),
   ('00000000-0000-0000-0000-0000000ad003', '00000000-0000-0000-0000-0000000ab001', 'Draft',        '{organization}', true,  'html', null, 'https://draft.example.org/a', 'Read draft subject', null),
   ('00000000-0000-0000-0000-0000000ad004', '00000000-0000-0000-0000-0000000ab001', 'Unread PDF',   '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/2.pdf', null, 'Read subject', null);
+insert into storage.objects (bucket_id, name) values
+  ('documents', '00000000-0000-0000-0000-0000000ab001/1.pdf'),
+  ('documents', '00000000-0000-0000-0000-0000000ab001/2.pdf');
 insert into public.document_rubrics (document_id, rubric_id)
   select d.id, r.id from public.documents d cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r
    where d.author_id = '00000000-0000-0000-0000-0000000ab001';
@@ -38,9 +41,6 @@ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
   select d, '00000000-0000-0000-0000-0000000ab006', r.id, 'in_progress'
     from unnest(array['00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ad002']::uuid[]) d
    cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r;
-insert into storage.objects (bucket_id, name) values
-  ('documents', '00000000-0000-0000-0000-0000000ab001/1.pdf'),
-  ('documents', '00000000-0000-0000-0000-0000000ab001/2.pdf');
 
 create function pg_temp.act_as(p_user text) returns void language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-0000000ab' || p_user, 'role', 'authenticated')::text, true);
@@ -150,6 +150,14 @@ select lives_ok(
   $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
      (auth.uid(), 'Own PDF', '{public}', 'pdf', auth.uid() || '/own.pdf'), (auth.uid(), 'Web page', '{public}', 'html', 'abc123.html') $$,
   'their own file and a web page snapshot are fine');
+select throws_ok(
+  $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
+     (auth.uid(), 'Same file', '{public}', 'pdf', auth.uid() || '/./own.pdf') $$,
+  '42501', 'A book can only use a file you uploaded.', 'a path that hides which file it is, is not');
+select throws_ok(
+  $$ insert into public.documents (author_id, title, submission_scope, storage_path) values
+     (auth.uid(), 'No type', '{public}', auth.uid() || '/own.pdf') $$,
+  '42501', 'An uploaded file must be a PDF.', 'nor an upload that does not say it is a PDF');
 delete from public.documents where author_id = auth.uid();
 select is(pg_temp.books(), '', 'and still reads no books');
 select ok((select array_agg(s) from public.used_subject_matters() s) @> '{Read subject,Read public subject}', 'the form still suggests everyone''s subjects');
@@ -200,6 +208,14 @@ select throws_ok(
 select lives_ok(
   $$ select public.update_torus_document_pages('00000000-0000-0000-0000-0000000ad002', 'torus/00000000-0000-0000-0000-0000000ad002/', '{"url":"u"}') $$,
   'what the extension sends is saved');
+
+-- ── An upload link made earlier ──────────────────────────────
+-- The storage service writes these itself, without the rules for signed-in users.
+reset role;
+select throws_ok($$ update storage.objects set version = 'new' where name like '%ab001/1.pdf' $$,
+  '42501', 'The PDF of a book under review cannot change.', 'an upload link from before the review does not replace the PDF');
+select lives_ok($$ update storage.objects set last_accessed_at = now() where name like '%ab001/1.pdf' $$, 'reading it still works');
+select lives_ok($$ insert into storage.objects (bucket_id, name, version) values ('openstax-snapshots', 'guard-test.html', 'a') $$, 'and other buckets are not checked');
 
 -- ── A PDF submitted for an author ────────────────────────────
 -- The coordinator uploaded it; the book now belongs to the author.

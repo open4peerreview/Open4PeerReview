@@ -14,7 +14,8 @@
 --     private: the app always makes signed links. An uploader cannot replace
 --     or delete the PDF of a book under review, and the author cannot make the
 --     book show something else. Once a book belongs to the author it was submitted
---     for, only its author could replace the file, and it is not in their folder.
+--     for, nobody can replace the file: it is in the submitter's folder. If the
+--     submitter's account is deleted, nobody can open it any more.
 --     A book only uses files its author, or who submitted it for them, uploaded.
 --
 -- A coordinator can assign anyone whose id they know, and then reads that
@@ -95,6 +96,8 @@ as $$
                   where d.storage_path = p_storage_path
                     and split_part(p_storage_path, '/', 1) in (d.author_id::text, d.submitted_by::text)
                     and (r.status in ('in_progress', 'submitted')
+                      or r.submitted_at is not null
+                      or r.started_at is not null
                       or nullif(btrim(concat(r.overall_comment, r.general_comment, r.notes, r.reviewer_notes)), '') is not null
                       or exists (select 1 from public.review_scores x where x.review_id = r.id)
                       or exists (select 1 from public.score_comments x where x.review_id = r.id)
@@ -102,7 +105,7 @@ as $$
                       or exists (select 1 from public.review_rubric_submissions x where x.review_id = r.id)));
 $$;
 
--- The caller uploaded it for someone else, who has the book now.
+-- A book uses the file, but belongs to someone else than who uploaded it.
 create or replace function public.file_handed_over(p_storage_path text)
   returns boolean
   language sql
@@ -112,7 +115,8 @@ create or replace function public.file_handed_over(p_storage_path text)
 as $$
   select exists (select 1 from public.documents d
                   where d.storage_path = p_storage_path
-                    and d.submitted_by = auth.uid() and d.author_id <> auth.uid());
+                    and split_part(p_storage_path, '/', 1) = d.submitted_by::text
+                    and d.author_id is distinct from d.submitted_by);
 $$;
 
 revoke execute on function public.can_read_document(uuid) from public, anon;
@@ -175,6 +179,32 @@ create policy "storage: owner update" on storage.objects
   using (bucket_id = 'documents' and (storage.foldername(name))[1] = auth.uid()::text
          and not public.file_in_review(name) and not public.file_handed_over(name));
 
+-- A signed upload link is checked when it is made, not when it is used: made
+-- before the review, it could replace the PDF during it. The storage service
+-- then writes as its own role, so this does not ask who is writing.
+create or replace function public.guard_stored_pdf()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  if new.bucket_id = 'documents'
+     and (tg_op = 'INSERT' or new.version is distinct from old.version or new.name is distinct from old.name)
+     and (public.file_in_review(new.name) or public.file_handed_over(new.name)) then
+    raise exception 'The PDF of a book under review cannot change.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_stored_pdf() from public, anon, authenticated;
+
+create or replace trigger trg_guard_stored_pdf
+  before insert or update on storage.objects
+  for each row
+  execute function public.guard_stored_pdf();
+
 -- Web page snapshots have no folder; uploaded PDFs are in the uploader's. The
 -- other columns decide which viewer the review page opens and what it shows.
 create or replace function public.guard_document_file()
@@ -190,12 +220,20 @@ begin
              (old.storage_path, old.file_url, old.file_type, old.platform, old.source_url, old.content_fingerprint, old.pages)) then
     return new;
   end if;
+  -- Exactly folder/file: the storage service reads 'folder/./file' as the same file,
+  -- the checks here do not.
   if new.storage_path like '%/%' and (tg_op = 'INSERT' or new.storage_path is distinct from old.storage_path)
-     and split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text then
+     and (split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text
+          or split_part(new.storage_path, '/', 2) in ('', '.', '..')
+          or new.storage_path like '%/%/%') then
     raise exception 'A book can only use a file you uploaded.' using errcode = '42501';
   end if;
   if tg_op = 'UPDATE' and public.file_in_review(old.storage_path) then
     raise exception 'The PDF of a book under review cannot change.' using errcode = '42501';
+  end if;
+  -- The coordinator's edit replaces the file of any other type by a link.
+  if new.storage_path like '%/%' and new.storage_path not like 'torus/%' and new.file_type is distinct from 'pdf' then
+    raise exception 'An uploaded file must be a PDF.' using errcode = '42501';
   end if;
   return new;
 end;

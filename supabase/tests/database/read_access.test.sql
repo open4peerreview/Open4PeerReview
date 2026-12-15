@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(70);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -148,12 +148,16 @@ select throws_ok(
   '42501', 'A book can only use a file you uploaded.', 'nor point a book of their own at someone else''s file');
 select lives_ok(
   $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
-     (auth.uid(), 'Own PDF', '{public}', 'pdf', auth.uid() || '/own.pdf'), (auth.uid(), 'Web page', '{public}', 'html', 'abc123.html') $$,
+     (auth.uid(), 'Own PDF', '{public}', 'pdf', auth.uid() || '/own.pdf'), (auth.uid(), 'Web page', '{public}', 'html', repeat('ab', 32) || '.html') $$,
   'their own file and a web page snapshot are fine');
 select throws_ok(
   $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
      (auth.uid(), 'Same file', '{public}', 'pdf', auth.uid() || '/./own.pdf') $$,
   '42501', 'A book can only use a file you uploaded.', 'a path that hides which file it is, is not');
+select throws_ok(
+  $$ insert into public.documents (author_id, title, submission_scope, file_type, storage_path) values
+     (auth.uid(), 'Same file', '{public}', 'pdf', auth.uid() || '/own%2Epdf') $$,
+  '42501', 'A book can only use a file you uploaded.', 'nor another spelling of it');
 select throws_ok(
   $$ insert into public.documents (author_id, title, submission_scope, storage_path) values
      (auth.uid(), 'No type', '{public}', auth.uid() || '/own.pdf') $$,

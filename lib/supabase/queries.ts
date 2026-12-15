@@ -60,7 +60,8 @@ export async function uploadDocument(
   if (!user) throw new Error('Not authenticated')
 
   // 1. Upload file to Storage
-  const ext = file.name.split('.').pop()
+  // The database accepts only letters and digits here.
+  const ext = (file.name.split('.').pop() ?? '').replace(/[^A-Za-z0-9]/g, '') || 'pdf'
   const storagePath = `${user.id}/${Date.now()}.${ext}`
 
   const { error: uploadError } = await supabase.storage

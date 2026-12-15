@@ -220,12 +220,12 @@ begin
              (old.storage_path, old.file_url, old.file_type, old.platform, old.source_url, old.content_fingerprint, old.pages)) then
     return new;
   end if;
-  -- Exactly folder/file: the storage service reads 'folder/./file' as the same file,
-  -- the checks here do not.
-  if new.storage_path like '%/%' and (tg_op = 'INSERT' or new.storage_path is distinct from old.storage_path)
-     and (split_part(new.storage_path, '/', 1) is distinct from auth.uid()::text
-          or split_part(new.storage_path, '/', 2) in ('', '.', '..')
-          or new.storage_path like '%/%/%') then
+  -- Only the shapes the app writes: the storage service reads other spellings
+  -- ('./', '%2E', '?', '#', '\') as the same file, and the checks here would not.
+  if new.storage_path is not null and (tg_op = 'INSERT' or new.storage_path is distinct from old.storage_path)
+     and not (new.storage_path ~ ('^' || auth.uid() || '/[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?$')
+              or new.storage_path ~ '^[0-9a-f]{64}\.html$'
+              or new.storage_path = 'torus/' || new.id || '/') then
     raise exception 'A book can only use a file you uploaded.' using errcode = '42501';
   end if;
   if tg_op = 'UPDATE' and public.file_in_review(old.storage_path) then

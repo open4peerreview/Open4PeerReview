@@ -3,7 +3,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 insert into public.institutions (id, name) values ('00000000-0000-0000-0000-0000000ec001', 'Ended College');
 insert into auth.users (id, email) values
@@ -130,6 +130,9 @@ select set_eq(
   $$ select c.name from cases c join public.reviews r on r.id = c.rev where r.status = 'in_progress' $$,
   $$ values ('open'), ('no assignment'), ('asked again') $$,
   'and only the open ones start');
+select throws_ok(
+  $$ update public.reviews set notes = 'Too late' where id = (select rev from cases where name = 'removed') $$,
+  '42501', 'This work has ended. It can no longer be changed.', 'notes on a review that was never started are refused, not skipped');
 
 reset role;
 delete from public.reviews where id in (select rev from cases where name <> 'submitted');

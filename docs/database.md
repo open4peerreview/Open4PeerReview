@@ -100,6 +100,12 @@ erDiagram
   sets `coordinator_released_at` for the author's coordinator
   (`is_org_coordinator_for_document`) when it is empty, and nothing else. It
   refuses drafts. Remove it with the old page.
+- `guard_review_approval()` — trigger on `reviews`. Only the book's coordinator
+  (`is_org_coordinator_for_document`) may set `coordinator_approval` to
+  `approved` or `changes_requested`, write `coordinator_note`, or change
+  `coordinator_decided_at`, on insert or update. A reviewer may still set the
+  approval back to `pending` and clear the note when they submit again. The
+  coordinator API functions run as the database owner and are not checked.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 

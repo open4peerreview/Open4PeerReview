@@ -13,7 +13,12 @@
 -- Errors: message = the contract code; detail = text safe to show; for
 -- VALIDATION, hint = the field.
 -- Test: supabase/tests/database/coordinator_writes.test.sql
--- Adds functions only. Safe to run more than once.
+-- Adds functions, and one trigger on reviews. Safe to run more than once.
+
+-- Creating the trigger briefly blocks writes to reviews, which the review
+-- console autosaves to. Give up rather than queue every save behind a long
+-- transaction.
+set local lock_timeout = '5s';
 
 -- ── Helpers ──────────────────────────────────────────────────
 

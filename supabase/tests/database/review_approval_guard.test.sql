@@ -4,6 +4,8 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(14);
 
+insert into public.institutions (name) values ('Approval College'), ('Other College')
+  on conflict (name) do nothing;
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000b101', 'approval-author@example.test'),
   ('00000000-0000-0000-0000-00000000b102', 'approval-reviewer@example.test'),

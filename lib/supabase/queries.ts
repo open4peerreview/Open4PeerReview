@@ -178,7 +178,7 @@ export async function submitOpenStaxLink(
       content_fingerprint: opts.fingerprint,
       platform: opts.platform,
       submission_scope: opts.submissionScope,
-      is_draft: opts.isDraft ?? false,
+      is_draft: true, // until its rubrics are saved
       coordinator_upload: opts.coordinatorUpload ?? false,
       public_review: opts.publicReview ?? false,
       pages: opts.additionalPages?.length ? (opts.additionalPages as import('@/types/database.types').Json) : null,
@@ -188,11 +188,12 @@ export async function submitOpenStaxLink(
 
   if (error) throw error
 
-  if (opts.rubricIds.length > 0) {
-    await assignRubrics(supabase, data.id, opts.rubricIds)
+  if (opts.isDraft) {
+    if (opts.rubricIds.length > 0) await assignRubrics(supabase, data.id, opts.rubricIds)
+    return data
   }
-
-  return data
+  await submitWithRubrics(supabase, data.id, opts.rubricIds)
+  return { ...data, is_draft: false }
 }
 
 /** Update content fields on an existing draft (used when adding/replacing PDF or URL) */
@@ -244,6 +245,16 @@ export async function assignRubrics(
   if (error) throw error
 }
 
+/**
+ * Saves a draft's rubrics, then submits it. In this order, because a reviewer can
+ * start a submitted book at once, and its rubrics cannot change after that.
+ */
+export async function submitWithRubrics(supabase: Client, documentId: string, rubricIds: string[]) {
+  await assignRubrics(supabase, documentId, rubricIds)
+  const { error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId)
+  if (error) throw error
+}
+
 /** Insert a document row for an OLI Torus course link */
 export async function submitTorusLink(
   supabase: Client,
@@ -280,7 +291,7 @@ export async function submitTorusLink(
       platform: 'OLI Torus',
       course_access_code: opts.courseAccessCode,
       submission_scope: opts.submissionScope,
-      is_draft: opts.isDraft ?? false,
+      is_draft: true, // until its rubrics are saved
       coordinator_upload: opts.coordinatorUpload ?? false,
       public_review: opts.publicReview ?? false,
     })
@@ -289,11 +300,12 @@ export async function submitTorusLink(
 
   if (error) throw error
 
-  if (opts.rubricIds.length > 0) {
-    await assignRubrics(supabase, data.id, opts.rubricIds)
+  if (opts.isDraft) {
+    if (opts.rubricIds.length > 0) await assignRubrics(supabase, data.id, opts.rubricIds)
+    return data
   }
-
-  return data
+  await submitWithRubrics(supabase, data.id, opts.rubricIds)
+  return { ...data, is_draft: false }
 }
 
 /** Save a metadata-only draft with no content source yet */

@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { createDocumentAssignments, assignRubrics, updateDocumentContent } from '@/lib/supabase/queries'
+import { createDocumentAssignments, assignRubrics, submitWithRubrics, updateDocumentContent } from '@/lib/supabase/queries'
 
 /**
  * Releases a book through the database function. Coordinators may not update
@@ -404,12 +404,11 @@ export async function updateAndSubmitDraft(
       creative_commons_license: data.creativeCommonsLicense as any,
       third_party_content_disclosure: data.thirdPartyContentDisclosure,
       submission_scope: data.submissionScope,
-      is_draft: false,
     })
     .eq('id', documentId)
 
   if (error) throw error
-  await assignRubrics(supabase, documentId, data.rubricIds)
+  await submitWithRubrics(supabase, documentId, data.rubricIds)
   revalidatePath('/coordinator')
 }
 

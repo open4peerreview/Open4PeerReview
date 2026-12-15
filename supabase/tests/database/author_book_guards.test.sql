@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(27);
+select plan(34);
 
 insert into public.institutions (name) values ('Guard College');
 insert into auth.users (id, email) values
@@ -17,7 +17,11 @@ insert into public.documents (id, author_id, title, submission_scope, is_draft) 
   ('00000000-0000-0000-0000-0000000fd002', '00000000-0000-0000-0000-0000000fb001', 'Submitted',   '{organization}', false),
   ('00000000-0000-0000-0000-0000000fd003', '00000000-0000-0000-0000-0000000fb001', 'Assigned',    '{organization}', false),
   ('00000000-0000-0000-0000-0000000fd004', '00000000-0000-0000-0000-0000000fb001', 'Draft',       '{organization}', true),
-  ('00000000-0000-0000-0000-0000000fd007', '00000000-0000-0000-0000-0000000fb001', 'Draft in review', '{organization}', true);
+  ('00000000-0000-0000-0000-0000000fd007', '00000000-0000-0000-0000-0000000fb001', 'Draft in review', '{organization}', true),
+  ('00000000-0000-0000-0000-0000000fd011', '00000000-0000-0000-0000-0000000fb001', 'Notes',            '{organization}', false),
+  ('00000000-0000-0000-0000-0000000fd012', '00000000-0000-0000-0000-0000000fb001', 'Score comment',    '{organization}', false),
+  ('00000000-0000-0000-0000-0000000fd013', '00000000-0000-0000-0000-0000000fb001', 'Rubric submitted', '{organization}', true),
+  ('00000000-0000-0000-0000-0000000fd014', '00000000-0000-0000-0000-0000000fb001', 'Blank notes',      '{organization}', false);
 insert into public.document_rubrics (document_id, rubric_id)
   select d.id, r.id from public.documents d cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r
    where d.author_id = '00000000-0000-0000-0000-0000000fb001';
@@ -27,11 +31,26 @@ insert into public.reviews (document_id, reviewer_id, rubric_id, status)
     from (values ('00000000-0000-0000-0000-0000000fd001', 'in_progress'),
                  ('00000000-0000-0000-0000-0000000fd002', 'submitted'),
                  ('00000000-0000-0000-0000-0000000fd003', 'assigned'),
-                 ('00000000-0000-0000-0000-0000000fd007', 'in_progress')) v(doc, status)
+                 ('00000000-0000-0000-0000-0000000fd007', 'in_progress'),
+                 ('00000000-0000-0000-0000-0000000fd011', 'assigned'),
+                 ('00000000-0000-0000-0000-0000000fd012', 'assigned'),
+                 ('00000000-0000-0000-0000-0000000fd013', 'assigned'),
+                 ('00000000-0000-0000-0000-0000000fd014', 'assigned')) v(doc, status)
    cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r;
 alter table public.reviews enable trigger trg_enforce_all_criteria_scored;
 
+-- The reviewer saves work while the reviews are still 'assigned', with their own rights.
 set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000fb002","role":"authenticated"}', true);
+update public.reviews set notes = 'My notes' where document_id = '00000000-0000-0000-0000-0000000fd011';
+update public.reviews set notes = '  '       where document_id = '00000000-0000-0000-0000-0000000fd014';
+insert into public.score_comments (review_id, rubric_item_id, score_level, body)
+  select r.id, i.id, 'exceeds', 'Good' from public.reviews r
+   cross join lateral (select id from public.rubric_items where rubric_id = r.rubric_id limit 1) i
+   where r.document_id = '00000000-0000-0000-0000-0000000fd012';
+insert into public.review_rubric_submissions (review_id, rubric_id)
+  select id, rubric_id from public.reviews where document_id = '00000000-0000-0000-0000-0000000fd013';
+
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000fb001","role":"authenticated"}', true);
 
 -- ── Deleting ─────────────────────────────────────────────────
@@ -40,6 +59,18 @@ select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-
   '42501', 'Cannot delete a submission that is under review or has been reviewed.', 'a book under review is not deleted');
 select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd002' $$,
   '42501', null, 'nor one with a submitted review');
+
+select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd011' $$,
+  '42501', null, 'nor one whose assigned review has notes');
+select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd012' $$,
+  '42501', null, 'or a score comment');
+select throws_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd013' $$,
+  '42501', null, 'or a submitted rubric');
+select throws_ok($$ update public.documents set submission_scope = '{public}' where id = '00000000-0000-0000-0000-0000000fd013' $$,
+  '42501', null, 'and a draft with a submitted rubric keeps its scope');
+select throws_ok($$ delete from public.document_rubrics where document_id = '00000000-0000-0000-0000-0000000fd011' $$,
+  '42501', null, 'and its rubrics');
+select lives_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd014' $$, 'blank notes are not work');
 
 -- ── Where it was sent, and the release ───────────────────────
 select throws_ok($$ update public.documents set submission_scope = '{public}' where id = '00000000-0000-0000-0000-0000000fd002' $$,
@@ -85,21 +116,22 @@ select is((select coordinator_released_at from public.documents where id = '0000
   'which is not released yet');
 insert into public.documents (id, author_id, title, is_draft) values ('00000000-0000-0000-0000-0000000fd006', auth.uid(), 'Draft 2', true);
 select lives_ok($$ delete from public.documents where id = '00000000-0000-0000-0000-0000000fd006' $$, 'a draft is deleted');
-select ok(not public.book_has_started_review('00000000-0000-0000-0000-0000000fd003'), 'the check is false for a book without work');
+select ok(not public.book_has_started_review('00000000-0000-0000-0000-0000000fd003', false), 'the check is false for a book without work');
 
 -- ── Others ───────────────────────────────────────────────────
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000fb002","role":"authenticated"}', true);
-select ok(not public.book_has_started_review('00000000-0000-0000-0000-0000000fd001'), 'nobody but the author learns anything from the check');
+select ok(not public.book_has_started_review('00000000-0000-0000-0000-0000000fd001', true), 'nobody but the author learns anything from the check');
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000fb003","role":"authenticated"}', true);
 select lives_ok($$ select public.release_document('00000000-0000-0000-0000-0000000fd005') $$, 'the coordinator releases a book');
 reset role;
 select isnt((select coordinator_released_at from public.documents where id = '00000000-0000-0000-0000-0000000fd005'), null, 'and it is saved');
 select is((select count(*)::int from public.reviews where document_id in ('00000000-0000-0000-0000-0000000fd001', '00000000-0000-0000-0000-0000000fd002')), 2,
   'the reviews are still there');
-select lives_ok($$ delete from auth.users where id = '00000000-0000-0000-0000-0000000fb002' $$, 'a reviewer account can still be removed by the team');
-
-select lives_ok($$ delete from auth.users where id = '00000000-0000-0000-0000-0000000fb001' $$, 'and an author account');
-select is((select count(*)::int from public.documents where author_id = '00000000-0000-0000-0000-0000000fb001'), 0, 'with its books');
+select lives_ok($$ delete from auth.users where id = '00000000-0000-0000-0000-0000000fb001' $$,
+  'the team can still remove an author whose books have reviews');
+select is((select count(*)::int from public.reviews where reviewer_id = '00000000-0000-0000-0000-0000000fb002'), 0, 'and the reviews go with the books');
+select lives_ok($$ delete from auth.users where id = '00000000-0000-0000-0000-0000000fb002' $$, 'and a reviewer account');
+select is((select count(*)::int from public.documents where author_id = '00000000-0000-0000-0000-0000000fb001'), 0, 'no book is left');
 
 select * from finish();
 rollback;

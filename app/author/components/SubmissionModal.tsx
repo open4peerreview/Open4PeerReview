@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { uploadDocument, assignRubrics, submitTorusLink, savePdfDraft, updateDraftMetadata } from '@/lib/supabase/queries'
+import { uploadDocument, assignRubrics, submitWithRubrics, submitTorusLink, savePdfDraft, updateDraftMetadata } from '@/lib/supabase/queries'
 import { EXPERT_DOMAIN_LABELS, CC_LICENSE_LABELS, CC_LICENSE_DESCRIPTIONS } from '@/types'
 import type { ExpertDomain, CreativeCommonsLicense } from '@/types'
 import { Modal, ModalContent } from '@/components/ui/Modal'
@@ -399,11 +399,9 @@ export function SubmissionModal({
       const doc = await uploadDocument(
         supabase, file!, title.trim(), 'pdf', authors.trim(), finalSubjectMatter,
         ccLicense as CreativeCommonsLicense, thirdPartyDisclosure.trim() || null,
-        [submissionScope], false, false, publicReview ?? false,
+        [submissionScope], true, false, publicReview ?? false,
       )
-      if (selectedRubrics.size > 0) {
-        await assignRubrics(supabase, doc.id, Array.from(selectedRubrics))
-      }
+      await submitWithRubrics(supabase, doc.id, Array.from(selectedRubrics))
       return doc.id
     }
     if (sourceTab === 'torus') {

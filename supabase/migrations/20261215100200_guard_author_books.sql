@@ -6,7 +6,7 @@
 -- and its own check finds no reviews. Deleting the book deletes the reviews.
 --
 -- For anyone but the database owner, this refuses:
---   1. deleting a book on which a review has started or was submitted;
+--   1. deleting a book on which a review has started, was submitted or has any content;
 --   2. adding or removing the rubrics of such a book: the review pages load the
 --      current list, so work on a removed rubric disappears from them;
 --   3. turning a submitted book back into a draft, or changing where it was
@@ -22,28 +22,50 @@
 
 set local lock_timeout = '5s';
 
--- Reads reviews as the owner: the author does not see them. The locks make a
--- review that is starting at the same moment wait, or make this wait for it:
--- the book's stops new reviews, the reviews' stop one changing to 'in_progress'.
-create or replace function public.book_has_started_review(p_document_id uuid)
+-- Reads reviews as the owner: the author does not see them. A review also counts
+-- as started when it has any content: reviewers can save notes, score comments
+-- and submitted rubrics while its status is still 'assigned'.
+-- p_lock: for deleting and re-scoping. The book's lock stops new reviews. The
+-- reviews' locks stop one from starting; a review someone is saving right now
+-- counts as started, so this never waits while it holds locks (no deadlock).
+-- The rubrics check takes no lock: the row being changed is already locked, and
+-- the coordinator's edit locks the book first, then the rubrics.
+create or replace function public.book_has_started_review(p_document_id uuid, p_lock boolean)
   returns boolean
   language plpgsql
   security definer
   set search_path = ''
 as $$
 begin
-  perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid() for update;
+  if p_lock then
+    perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid() for update;
+  else
+    perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid();
+  end if;
   if not found then
     return false;
   end if;
-  perform 1 from public.reviews r where r.document_id = p_document_id order by r.id for update;
-  return exists (select 1 from public.reviews r
-                  where r.document_id = p_document_id and r.status in ('in_progress', 'submitted'));
+  if p_lock then
+    begin
+      perform 1 from public.reviews r where r.document_id = p_document_id for update nowait;
+    exception when lock_not_available then
+      return true;
+    end;
+  end if;
+  return exists (
+    select 1 from public.reviews r
+     where r.document_id = p_document_id
+       and (r.status in ('in_progress', 'submitted')
+         or nullif(btrim(concat(r.overall_comment, r.general_comment, r.notes, r.reviewer_notes)), '') is not null
+         or exists (select 1 from public.review_scores x where x.review_id = r.id)
+         or exists (select 1 from public.score_comments x where x.review_id = r.id)
+         or exists (select 1 from public.annotations x where x.review_id = r.id)
+         or exists (select 1 from public.review_rubric_submissions x where x.review_id = r.id)));
 end;
 $$;
 
-revoke execute on function public.book_has_started_review(uuid) from public, anon;
-grant execute on function public.book_has_started_review(uuid) to authenticated;
+revoke execute on function public.book_has_started_review(uuid, boolean) from public, anon;
+grant execute on function public.book_has_started_review(uuid, boolean) to authenticated;
 
 create or replace function public.guard_author_books()
   returns trigger
@@ -56,7 +78,7 @@ begin
   end if;
 
   if tg_op = 'DELETE' then
-    if public.book_has_started_review(old.id) then
+    if public.book_has_started_review(old.id, true) then
       raise exception 'Cannot delete a submission that is under review or has been reviewed.' using errcode = '42501';
     end if;
     return old;
@@ -68,7 +90,7 @@ begin
   end if;
 
   if (not old.is_draft and (new.is_draft or new.submission_scope is distinct from old.submission_scope))
-     or (new.submission_scope is distinct from old.submission_scope and public.book_has_started_review(old.id)) then
+     or (new.submission_scope is distinct from old.submission_scope and public.book_has_started_review(old.id, true)) then
     raise exception 'A submitted book cannot go back to a draft or change where it was sent.' using errcode = '42501';
   end if;
   if new.coordinator_released_at is distinct from old.coordinator_released_at
@@ -93,8 +115,8 @@ create or replace function public.guard_author_book_rubrics()
 as $$
 begin
   if current_user not in ('postgres', 'supabase_admin', 'service_role')
-     and ((tg_op <> 'INSERT' and public.book_has_started_review(old.document_id))
-          or (tg_op <> 'DELETE' and public.book_has_started_review(new.document_id))) then
+     and ((tg_op <> 'INSERT' and public.book_has_started_review(old.document_id, false))
+          or (tg_op <> 'DELETE' and public.book_has_started_review(new.document_id, false))) then
     raise exception 'The rubrics of a book under review cannot change.' using errcode = '42501';
   end if;
   return coalesce(new, old);

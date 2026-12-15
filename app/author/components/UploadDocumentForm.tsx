@@ -3,7 +3,7 @@
 import { useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { uploadDocument, assignRubrics, saveDraftDocument, submitTorusLink } from '@/lib/supabase/queries'
+import { uploadDocument, assignRubrics, submitWithRubrics, saveDraftDocument, submitTorusLink } from '@/lib/supabase/queries'
 import { EXPERT_DOMAIN_LABELS, CC_LICENSE_LABELS, CC_LICENSE_DESCRIPTIONS } from '@/types'
 import type { ExpertDomain, CreativeCommonsLicense } from '@/types'
 import { Select } from '@/components/ui/Select'
@@ -137,9 +137,11 @@ export function UploadDocumentForm({ rubrics, customSubjectMatters, authorInstit
       if (hasFile) {
         const doc = await uploadDocument(
           supabase, file!, effectiveTitle, 'pdf', effectiveAuthors, effectiveSubjectMatter,
-          effectiveLicense, thirdPartyDisclosure.trim() || null, scopeArray, isDraft, asCoordinator,
+          effectiveLicense, thirdPartyDisclosure.trim() || null, scopeArray, true, asCoordinator,
         )
-        if (selectedRubrics.size > 0) {
+        if (!isDraft) {
+          await submitWithRubrics(supabase, doc.id, Array.from(selectedRubrics))
+        } else if (selectedRubrics.size > 0) {
           await assignRubrics(supabase, doc.id, Array.from(selectedRubrics))
         }
         docId = doc.id

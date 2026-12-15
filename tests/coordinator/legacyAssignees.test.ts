@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { openAssigneesByDoc, type LegacyAssignmentRow } from '@/lib/coordinator/legacyAssignees'
 
 const ana = { id: 'ana', display_name: 'Ana', email: 'ana@example.test' }
@@ -33,5 +36,11 @@ describe('assigned reviewers on the old coordinator page', () => {
     const byDoc = openAssigneesByDoc([row('book-1', ana), row('book-2', ana), row('book-2', null)])
     expect(byDoc.get('book-1')).toEqual([ana])
     expect(byDoc.get('book-2')).toEqual([ana])
+  })
+
+  // The generated types predate these columns, so only this catches a query that stops reading them.
+  it('is fed by a query that reads when each assignment ended', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../lib/supabase/queries.ts'), 'utf8')
+    expect(source).toMatch(/document_id, decline_note, declined_at, removed_at, cancelled_at, reviewer:users!reviewer_id/)
   })
 })

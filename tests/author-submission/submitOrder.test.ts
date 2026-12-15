@@ -22,7 +22,8 @@ const supabase = {
     update: (row: { is_draft?: boolean }) => {
       writes.push(`update ${table} draft=${row.is_draft}`)
       if (update !== 'refused') isDraft = row.is_draft ?? isDraft
-      return { eq: async () => ({ error: update === 'ok' ? null : new Error(update) }) }
+      const reply = update === 'ok' ? { data: draftGone ? [] : [{ id: 'doc-1' }], error: null } : { data: null, error: new Error(update) }
+      return { eq: () => ({ select: async () => reply }) }
     },
     select: () => ({ eq: async () => ({ data: checkFails ? null : draftGone ? [] : [{ is_draft: isDraft }], error: checkFails ? new Error('500') : null }) }),
     delete: () => ({ eq: async () => { writes.push(`delete ${table}`); return { error: null } } }),
@@ -83,6 +84,12 @@ describe('submitting a new book', () => {
     update = 'reply lost'
     checkFails = true
     await expect(submitTorusLink(supabase, torus)).rejects.toThrow('could not check whether the book was submitted')
+  })
+
+  it('does not claim success when the update changed nothing and the check fails', async () => {
+    draftGone = true
+    checkFails = true
+    await expect(submitWithRubrics(supabase, 'doc-1', [])).rejects.toThrow('could not check')
   })
 
   it('says so when the author was signed out halfway', async () => {

@@ -255,8 +255,9 @@ export async function submitWithRubrics(supabase: Client, documentId: string, ru
   let failed = false
   try {
     await assignRubrics(supabase, documentId, rubricIds)
-    const { error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId)
+    const { data, error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId).select('id')
     if (error) throw error
+    if (!data?.length) throw new Error('No row was changed')
   } catch (error) {
     console.error('Could not submit the draft', error)
     failed = true

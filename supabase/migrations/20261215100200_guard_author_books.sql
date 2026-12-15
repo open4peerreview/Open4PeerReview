@@ -25,11 +25,14 @@ set local lock_timeout = '5s';
 -- Reads reviews as the owner: the author does not see them. A review also counts
 -- as started when it has any content: reviewers can save notes, score comments
 -- and submitted rubrics while its status is still 'assigned'.
--- p_lock: for deleting and re-scoping. The book's lock stops new reviews. The
--- reviews' locks stop one from starting; a review someone is saving right now
--- counts as started, so this never waits while it holds locks (no deadlock).
+-- p_lock: for deleting and re-scoping. The book's lock stops new reviews, the
+-- reviews' locks stop one from starting. It never waits for either, so it cannot
+-- deadlock: a book or review someone is saving right now counts as started, and
+-- the author can try again.
 -- The rubrics check takes no lock: the row being changed is already locked, and
--- the coordinator's edit locks the book first, then the rubrics.
+-- the coordinator's edit locks the book first, then the rubrics. A review that
+-- starts in the same moment can still keep a rubric the author just removed, as
+-- before this change; nothing written in it is lost.
 create or replace function public.book_has_started_review(p_document_id uuid, p_lock boolean)
   returns boolean
   language plpgsql
@@ -37,16 +40,12 @@ create or replace function public.book_has_started_review(p_document_id uuid, p_
   set search_path = ''
 as $$
 begin
-  if p_lock then
-    perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid() for update;
-  else
-    perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid();
-  end if;
-  if not found then
+  if not exists (select 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid()) then
     return false;
   end if;
   if p_lock then
     begin
+      perform 1 from public.documents d where d.id = p_document_id for update nowait;
       perform 1 from public.reviews r where r.document_id = p_document_id for update nowait;
     exception when lock_not_available then
       return true;

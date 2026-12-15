@@ -231,10 +231,12 @@ export async function assignRubrics(
   rubricIds: string[]
 ) {
   // Remove existing assignments first
-  await supabase
+  const { error: deleteError } = await supabase
     .from('document_rubrics')
     .delete()
     .eq('document_id', documentId)
+
+  if (deleteError) throw deleteError
 
   if (rubricIds.length === 0) return
 

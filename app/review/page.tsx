@@ -21,14 +21,13 @@ export default async function ReviewerPage({
     redirect(`/login?next=${encodeURIComponent(next)}`)
   }
 
-  // Load the requested document, or fall back to the first one
   const docQuery = supabase
     .from('documents')
     .select('id, title, file_url, storage_path, file_type, platform, source_url, course_access_code, content_fingerprint, pages, submission_scope')
 
   const { data: docRow } = documentId
     ? await docQuery.eq('id', documentId).maybeSingle()
-    : await docQuery.order('created_at', { ascending: true }).limit(1).maybeSingle()
+    : { data: null }
 
   // For PDFs regenerate the signed URL; HTML snapshots are served through the proxy route
   const document = docRow

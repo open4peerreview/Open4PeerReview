@@ -1,0 +1,146 @@
+-- Who can read which books, people and uploaded files.
+-- Run with: npx supabase test db
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(39);
+
+insert into public.institutions (id, name) values
+  ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-0000000ab001', 'read-author@example.test'),
+  ('00000000-0000-0000-0000-0000000ab002', 'read-assigned@example.test'),
+  ('00000000-0000-0000-0000-0000000ab003', 'read-coordinator@example.test'),
+  ('00000000-0000-0000-0000-0000000ab004', 'read-other-coordinator@example.test'),
+  ('00000000-0000-0000-0000-0000000ab005', 'read-stranger@example.test'),
+  ('00000000-0000-0000-0000-0000000ab006', 'read-started@example.test'),
+  ('00000000-0000-0000-0000-0000000ab007', 'read-admin@example.test');
+update public.users set institution = 'Read North', roles = '{author}',      display_name = 'North Author' where id = '00000000-0000-0000-0000-0000000ab001';
+update public.users set institution = 'Read South', roles = '{reviewer}',    display_name = 'South Reviewer' where id = '00000000-0000-0000-0000-0000000ab002';
+update public.users set institution = 'Read North', roles = '{coordinator}' where id = '00000000-0000-0000-0000-0000000ab003';
+update public.users set institution = 'Read South', roles = '{coordinator}' where id = '00000000-0000-0000-0000-0000000ab004';
+update public.users set roles = '{author}' where id = '00000000-0000-0000-0000-0000000ab005';
+update public.users set roles = '{reviewer}' where id = '00000000-0000-0000-0000-0000000ab006';
+update public.users set role = 'admin' where id = '00000000-0000-0000-0000-0000000ab007';
+
+insert into public.documents (id, author_id, title, submission_scope, is_draft, file_type, storage_path, source_url, subject_matter, coordinator_released_at) values
+  ('00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ab001', 'College book', '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/1.pdf', null, 'Read subject', now()),
+  ('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001', 'Public book',  '{public}',       false, 'html', null, 'https://public.example.org/a', 'Read public subject', null),
+  ('00000000-0000-0000-0000-0000000ad003', '00000000-0000-0000-0000-0000000ab001', 'Draft',        '{organization}', true,  'html', null, 'https://draft.example.org/a', 'Read draft subject', null),
+  ('00000000-0000-0000-0000-0000000ad004', '00000000-0000-0000-0000-0000000ab001', 'Unread PDF',   '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/2.pdf', null, 'Read subject', null);
+insert into public.document_rubrics (document_id, rubric_id)
+  select d.id, r.id from public.documents d cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r
+   where d.author_id = '00000000-0000-0000-0000-0000000ab001';
+insert into public.document_assignments (document_id, reviewer_id, assigned_by, rubric_id)
+  select '00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ab002', '00000000-0000-0000-0000-0000000ab003', id
+    from public.rubrics where is_preset order by title limit 1;
+-- Work begun without an assignment, on both books.
+insert into public.reviews (document_id, reviewer_id, rubric_id, status)
+  select d, '00000000-0000-0000-0000-0000000ab006', r.id, 'in_progress'
+    from unnest(array['00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ad002']::uuid[]) d
+   cross join lateral (select id from public.rubrics where is_preset order by title limit 1) r;
+insert into storage.objects (bucket_id, name) values
+  ('documents', '00000000-0000-0000-0000-0000000ab001/1.pdf'),
+  ('documents', '00000000-0000-0000-0000-0000000ab001/2.pdf');
+
+create function pg_temp.act_as(p_user text) returns void language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-0000000ab' || p_user, 'role', 'authenticated')::text, true);
+$$;
+create function pg_temp.books() returns text language sql as $$
+  select coalesce(string_agg(title, ', ' order by title), '') from public.documents where id::text like '00000000-0000-0000-0000-0000000ad%';
+$$;
+create function pg_temp.people() returns text language sql as $$
+  select coalesce(string_agg(right(id::text, 3), ' ' order by id), '') from public.users where id::text like '00000000-0000-0000-0000-0000000ab%';
+$$;
+create function pg_temp.files() returns text language sql as $$
+  select coalesce(string_agg(right(name, 5), ' ' order by name), '') from storage.objects where bucket_id = 'documents' and name like '00000000-0000-0000-0000-0000000ab%';
+$$;
+
+set local role authenticated;
+
+-- ── Author ───────────────────────────────────────────────────
+select pg_temp.act_as('001');
+select is(pg_temp.books(), 'College book, Draft, Public book, Unread PDF', 'an author reads all their books');
+select is(pg_temp.people(), '001', 'and no other profile, also not their reviewers''');
+select is(pg_temp.files(), '1.pdf 2.pdf', 'and their files');
+select is((select count(*)::int from public.document_rubrics), 4, 'and their books'' rubrics');
+select results_eq(
+  $$ insert into public.documents (author_id, title, submission_scope) values (auth.uid(), 'Returned row', '{public}') returning title $$,
+  $$ values ('Returned row') $$, 'a new book comes back from the insert, as the submission form needs');
+select results_eq(
+  $$ update public.documents set title = 'Returned row 2' where title = 'Returned row' returning title $$,
+  $$ values ('Returned row 2') $$, 'and from an update');
+delete from public.documents where title = 'Returned row 2';
+
+-- ── Reviewers ────────────────────────────────────────────────
+select pg_temp.act_as('002');
+select is(pg_temp.books(), 'College book', 'an assigned reviewer reads that book only');
+select is(pg_temp.people(), '002', 'and not the author''s profile');
+select is((select display_name from public.person_names('{00000000-0000-0000-0000-0000000ab001}')), 'North Author', 'but gets the author''s name');
+select is(pg_temp.files(), '1.pdf', 'and that book''s file only');
+select is((select count(*)::int from public.document_rubrics), 1, 'and its rubrics');
+select pg_temp.act_as('006');
+select is(pg_temp.books(), 'College book, Public book', 'work begun without an assignment keeps its books');
+
+-- An ended assignment: the reviewer still reads the book their draft is about.
+reset role;
+update public.document_assignments set removed_at = now() where reviewer_id = '00000000-0000-0000-0000-0000000ab002';
+set local role authenticated;
+select pg_temp.act_as('002');
+select is(pg_temp.books(), 'College book', 'a removed reviewer still reads the book');
+
+-- ── Coordinators ─────────────────────────────────────────────
+select pg_temp.act_as('003');
+select is(pg_temp.books(), 'College book, Draft, Unread PDF', 'a coordinator reads the books their college manages');
+select is(pg_temp.people(), '001 002 003 006', 'their college''s people, and those who work on its books');
+select is((select email from public.users where id = '00000000-0000-0000-0000-0000000ab002'), 'read-assigned@example.test', 'with the email, to contact them');
+select is(pg_temp.files(), '1.pdf 2.pdf', 'and the books'' files');
+select set_eq($$ select source_url from public.college_submitted_links() $$, $$ values ('https://public.example.org/a') $$,
+  'and the links their college''s people submitted, without drafts');
+select pg_temp.act_as('004');
+select is(pg_temp.books(), '', 'another college''s coordinator reads none of them');
+select is(pg_temp.people(), '002 004', 'and only their own college''s people');
+select is(pg_temp.files(), '', 'and no files');
+select is((select count(*)::int from public.college_submitted_links()), 0, 'and none of the links');
+select is((select count(*)::int from public.document_rubrics), 0, 'and no rubrics of those books');
+
+-- ── A stranger ───────────────────────────────────────────────
+select pg_temp.act_as('005');
+select is(pg_temp.books(), '', 'someone without work reads no books');
+select is(pg_temp.people(), '005', 'and only their own profile');
+select is(pg_temp.files(), '', 'and no files');
+select is((select count(*)::int from public.college_submitted_links()), 0, 'and no links');
+select ok((select array_agg(s) from public.used_subject_matters() s) @> '{Read subject,Read public subject}', 'the form still suggests everyone''s subjects');
+select ok(not 'Read draft subject' in (select public.used_subject_matters()), 'but not those of drafts');
+select lives_ok(
+  $$ insert into public.users (id, email, display_name) values (auth.uid(), 'read-stranger@example.test', 'Stranger')
+     on conflict (id) do update set display_name = excluded.display_name $$, 'saving one''s own profile still works');
+
+-- ── Admin, signed out ────────────────────────────────────────
+select pg_temp.act_as('007');
+select is(pg_temp.books(), 'College book, Draft, Public book, Unread PDF', 'an admin reads every book');
+select is(pg_temp.people(), '001 002 003 004 005 006 007', 'and every person');
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+select is(pg_temp.books(), '', 'signed out: no books');
+select is(pg_temp.people(), '', 'no people');
+select throws_ok($$ select public.person_names('{00000000-0000-0000-0000-0000000ab001}') $$, '42501', null, 'and no names');
+reset role;
+select is((select public from storage.buckets where id = 'documents'), false, 'links to PDFs need a signature');
+
+-- ── The file of a book under review ──────────────────────────
+set local role authenticated;
+select pg_temp.act_as('001');
+set local storage.allow_delete_query = 'true';
+delete from storage.objects where bucket_id = 'documents' and name like '00000000-0000-0000-0000-0000000ab001/%';
+select is(pg_temp.files(), '1.pdf', 'the uploader deletes a file, but not the one under review');
+update storage.objects set metadata = '{"replaced": true}' where bucket_id = 'documents' and name like '%ab001/1.pdf';
+select is((select metadata from storage.objects where name like '%ab001/1.pdf'), null, 'or replaces it');
+reset role;
+delete from public.documents where id = '00000000-0000-0000-0000-0000000ad001';
+set local role authenticated;
+delete from storage.objects where bucket_id = 'documents' and name like '%ab001/1.pdf';
+select is(pg_temp.files(), '', 'once the book is gone, its file can go');
+
+select * from finish();
+rollback;

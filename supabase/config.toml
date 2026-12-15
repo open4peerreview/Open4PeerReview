@@ -122,7 +122,7 @@ file_size_limit = "50MiB"
 # Local storage buckets, matching the hosted project (see storage.buckets in the
 # production dump — public flag, file_size_limit, allowed_mime_types).
 [storage.buckets.documents]
-public = true
+public = false
 
 [storage.buckets.screenshots]
 public = true

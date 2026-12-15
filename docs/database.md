@@ -107,11 +107,15 @@ erDiagram
   approval back to `pending` and clear the note when they submit again. The
   coordinator API functions run as the database owner and are not checked.
 - `guard_review_assignment()` — trigger on `reviews`. A review never changes
-  `document_id`, `rubric_id` or `reviewer_id`, and a new review needs an open
+  `document_id`, `rubric_id` or `reviewer_id`. A new review needs
+  `reviewer_may_start_review(document, rubric, reviewer)`: either an open
   assignment (not declined, removed or cancelled) of that reviewer to that book,
-  for that rubric or the whole book (`rubric_id` null). Rows that already exist
-  are not checked, so work begun without an assignment keeps saving. The
-  coordinator API functions run as the database owner and are not checked.
+  for that rubric or the whole book (`rubric_id` null), or a book in the public
+  pool (`submission_scope` has `public`, not a draft) that the reviewer did not
+  write, with one of the book's rubrics (any preset rubric when it has none).
+  Rows that already exist are not checked, so work begun without an assignment
+  keeps saving. The coordinator API functions run as the database owner and are
+  not checked.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
 

@@ -6,7 +6,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(50);
 
 -- ── Fixtures ─────────────────────────────────────────────────
 -- Rubric A = Accessibility, C = Copy Editing, R = Copyright Review.
@@ -171,6 +171,30 @@ update public.documents set author_email = 'new.one@example.test' where id = 'a9
 update auth.users set email_confirmed_at = now() where id = 'b9000000-0000-0000-0000-000000000021';
 select is((pg_temp.doc('a9000000-0000-0000-0000-000000000005')).author_id, 'b9000000-0000-0000-0000-000000000021'::uuid,
   'join: an email confirmed after sign-up moves the book');
+
+-- Linking runs inside sign-up, so a failure in it must never stop the sign-up.
+create or replace function public.coordinator_is_reviewing(p_document_id uuid, p_user_id uuid)
+  returns boolean language plpgsql set search_path = '' as $$ begin raise exception 'simulated failure'; end $$;
+insert into public.documents (id, author_id, title, authors, subject_matter, file_type, is_draft, submission_scope, submitted_by, author_email, created_at)
+values ('a9000000-0000-0000-0000-000000000006', 'b9000000-0000-0000-0000-000000000001', 'Sb Broken', 'New', 'biology', 'pdf', false,
+        '{organization}', 'b9000000-0000-0000-0000-000000000001', 'broken.link@example.test', '2026-12-01 08:05+00');
+insert into auth.users (id, email, email_confirmed_at) values ('b9000000-0000-0000-0000-000000000023', 'broken.link@example.test', null);
+select lives_ok(
+  $$ update auth.users set email_confirmed_at = now() where id = 'b9000000-0000-0000-0000-000000000023' $$,
+  'join: an error while linking does not stop the email confirmation');
+select is((pg_temp.doc('a9000000-0000-0000-0000-000000000006')).author_email, 'broken.link@example.test',
+  'join: and the book keeps waiting, to be linked again later');
+create or replace function public.coordinator_is_reviewing(p_document_id uuid, p_user_id uuid)
+  returns boolean
+  language sql
+  stable
+  set search_path = ''
+as $$
+  select exists (
+    select 1 from jsonb_array_elements(public.coordinator_assignments_json(array[p_document_id])) a
+     where a -> 'reviewer' ->> 'userId' = p_user_id::text
+       and a ->> 'state' not in ('declined', 'removed', 'cancelled'));
+$$;
 
 -- ── updateSubmission ─────────────────────────────────────────
 

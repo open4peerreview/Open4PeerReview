@@ -97,7 +97,9 @@ begin
     raise exception 'Only the database sets when a review started.' using errcode = '42501';
   end if;
   if public.review_work_ended(old.document_id, old.rubric_id, old.reviewer_id) then
-    if old.status = 'assigned' then
+    -- Only the start itself: a skipped save of notes would look saved.
+    if old.status = 'assigned' and new.status = 'in_progress'
+       and to_jsonb(new) - '{status,updated_at}'::text[] = to_jsonb(old) - '{status,updated_at}'::text[] then
       return null;
     end if;
     raise exception 'This work has ended. It can no longer be changed.' using errcode = '42501';

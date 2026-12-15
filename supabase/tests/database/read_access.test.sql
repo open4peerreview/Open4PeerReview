@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(70);
+select plan(73);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -24,7 +24,7 @@ update public.users set role = 'admin' where id = '00000000-0000-0000-0000-00000
 
 insert into public.documents (id, author_id, title, submission_scope, is_draft, file_type, storage_path, source_url, subject_matter, coordinator_released_at) values
   ('00000000-0000-0000-0000-0000000ad001', '00000000-0000-0000-0000-0000000ab001', 'College book', '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/1.pdf', null, 'Read subject', now()),
-  ('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001', 'Public book',  '{public}',       false, 'html', null, 'https://public.example.org/a', 'Read public subject', null),
+  ('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001', 'Other book',   '{}',             false, 'html', null, 'https://public.example.org/a', 'Read public subject', null),
   ('00000000-0000-0000-0000-0000000ad003', '00000000-0000-0000-0000-0000000ab001', 'Draft',        '{organization}', true,  'html', null, 'https://draft.example.org/a', 'Read draft subject', null),
   ('00000000-0000-0000-0000-0000000ad004', '00000000-0000-0000-0000-0000000ab001', 'Unread PDF',   '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/2.pdf', null, 'Read subject', null);
 insert into storage.objects (bucket_id, name) values
@@ -59,7 +59,7 @@ set local role authenticated;
 
 -- ── Author ───────────────────────────────────────────────────
 select pg_temp.act_as('001');
-select is(pg_temp.books(), 'College book, Draft, Public book, Unread PDF', 'an author reads all their books');
+select is(pg_temp.books(), 'College book, Draft, Other book, Unread PDF', 'an author reads all their books');
 select is(pg_temp.people(), '001', 'and no other profile, also not their reviewers''');
 select is(pg_temp.files(), '1.pdf 2.pdf', 'and their files');
 select is((select count(*)::int from public.document_rubrics), 4, 'and their books'' rubrics');
@@ -79,7 +79,7 @@ select is((select display_name from public.person_names('{00000000-0000-0000-000
 select is(pg_temp.files(), '1.pdf', 'and that book''s file only');
 select is((select count(*)::int from public.document_rubrics), 1, 'and its rubrics');
 select pg_temp.act_as('006');
-select is(pg_temp.books(), 'College book, Public book', 'work begun without an assignment keeps its books');
+select is(pg_temp.books(), 'College book, Other book', 'work begun without an assignment keeps its books');
 
 -- An ended assignment.
 reset role;
@@ -170,9 +170,30 @@ select lives_ok(
   $$ insert into public.users (id, email, display_name) values (auth.uid(), 'read-stranger@example.test', 'Stranger')
      on conflict (id) do update set display_name = excluded.display_name $$, 'saving one''s own profile still works');
 
+-- ── The public pool ─────────────────────────────────────────
+-- Any reviewer may take a submitted book in the public pool, so everyone signed in reads it.
+reset role;
+insert into public.documents (id, author_id, title, submission_scope, is_draft, file_type, source_url) values
+  ('00000000-0000-0000-0000-0000000ae001', '00000000-0000-0000-0000-0000000ab001', 'Pool book',  '{public}', false, 'html', 'https://pool.example.org/a'),
+  ('00000000-0000-0000-0000-0000000ae002', '00000000-0000-0000-0000-0000000ab001', 'Pool draft', '{public}', true,  'html', 'https://pool.example.org/b');
+create function pg_temp.pool() returns text language sql as $$
+  select coalesce(string_agg(title, ', ' order by title), '') from public.documents where id::text like '00000000-0000-0000-0000-0000000ae%';
+$$;
+set local role authenticated;
+select pg_temp.act_as('005');
+select is(pg_temp.pool(), 'Pool book', 'a submitted book in the public pool is readable by everyone signed in, a draft is not');
+select pg_temp.act_as('004');
+select is(pg_temp.pool(), 'Pool book', 'also by another college''s coordinator');
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+select is(pg_temp.pool(), '', 'but not signed out');
+reset role;
+set local role authenticated;
+
 -- ── Admin, signed out ────────────────────────────────────────
 select pg_temp.act_as('007');
-select is(pg_temp.books(), 'College book, Draft, Public book, Unread PDF', 'an admin reads every book');
+select is(pg_temp.books(), 'College book, Draft, Other book, Unread PDF', 'an admin reads every book');
 select is(pg_temp.people(), '001 002 003 004 005 006 007', 'and every person');
 reset role;
 set local role anon;

@@ -4,7 +4,7 @@
 --
 --   documents, document_rubrics: the author; a coordinator who manages the
 --     book; reviewers with an open assignment, and anyone with a review on it;
---     admins.
+--     every signed-in user, for a submitted book in the public pool; admins.
 --   users: their own row; a coordinator who manages the person's college or a
 --     book the person wrote, is assigned to or reviews; admins. Others get
 --     names from person_names().
@@ -54,6 +54,9 @@ as $$
                     and a.declined_at is null and a.removed_at is null and a.cancelled_at is null)
       or exists (select 1 from public.reviews r
                   where r.document_id = p_document_id and r.reviewer_id = auth.uid())
+      -- Any reviewer may take a book in the public pool (reviewer_may_start_review).
+      or exists (select 1 from public.documents d
+                  where d.id = p_document_id and 'public' = any (d.submission_scope) and d.is_draft is not true)
       or coalesce(public.current_user_role() = 'admin', false);
 $$;
 

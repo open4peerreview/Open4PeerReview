@@ -12,6 +12,9 @@
 --      review_rubric_submissions, release_document and guard_review_approval.
 --   2. coordinators_manage_assignments: only on those books. Admins keep
 --      access to all.
+--   3. A book sent to "My Organization" by an author without a college gets its
+--      managing college when the author joins one. Without it nobody could
+--      release the book: the old rule looked at the author's college today.
 --
 -- Ticking "Coordinator" still gives access to the person's own college
 -- (trg_sync_self_selected_grant), so today's coordinators keep their books.
@@ -20,7 +23,8 @@
 -- Needs 20261214100100 (coordinator_can_manage).
 -- Plan: Coordinator Dashboard Planning/16_Schema_Step3_Scope.md, part A.
 -- Test: supabase/tests/database/coordinator_access_rules.test.sql
--- Safe to run more than once. Existing rows are not changed.
+-- Safe to run more than once. Of the existing rows it only fills the managing
+-- college of submitted books that have none and whose author has a college now.
 
 set local lock_timeout = '5s';
 
@@ -46,3 +50,39 @@ create policy coordinators_manage_assignments on public.document_assignments
          or public.current_user_role() = 'admin'::public.user_role)
   with check (public.is_org_coordinator_for_document(document_id)
               or public.current_user_role() = 'admin'::public.user_role);
+
+create or replace function public.set_managing_college_of_waiting_books()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  if new.institution_id is not null then
+    update public.documents d
+       set managing_institution_id = new.institution_id
+     where d.author_id = new.id
+       and d.managing_institution_id is null
+       and not d.is_draft
+       and 'organization' = any (coalesce(d.submission_scope, '{}'));
+  end if;
+  return null;
+end;
+$$;
+
+revoke execute on function public.set_managing_college_of_waiting_books() from public, anon, authenticated;
+
+create or replace trigger trg_set_managing_college_of_waiting_books
+  after update of institution, institution_id on public.users
+  for each row
+  when (new.institution_id is distinct from old.institution_id)
+  execute function public.set_managing_college_of_waiting_books();
+
+update public.documents d
+   set managing_institution_id = u.institution_id
+  from public.users u
+ where u.id = d.author_id
+   and d.managing_institution_id is null
+   and u.institution_id is not null
+   and not d.is_draft
+   and 'organization' = any (coalesce(d.submission_scope, '{}'));

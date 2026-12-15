@@ -769,11 +769,12 @@ export async function getCoordinatorDashboardData(supabase: Client) {
 
   const { data: coordProfile } = await supabase
     .from('users')
-    .select('institution')
+    .select('institution, institution_id')
     .eq('id', user.id)
     .single()
 
   const institution = coordProfile?.institution ?? null
+  const institutionId = coordProfile?.institution_id ?? null
 
   const [membersResult, docsResult, rubricsResult, subjectMattersResult] = await Promise.all([
     institution
@@ -787,7 +788,7 @@ export async function getCoordinatorDashboardData(supabase: Client) {
       ? supabase
           .from('documents')
           .select(`
-            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload,
+            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload, managing_institution_id,
             authors, platform, subject_matter, creative_commons_license, public_review,
             author:users!author_id ( id, display_name, email, institution ),
             document_rubrics ( rubric:rubrics ( id, title ) ),
@@ -802,11 +803,11 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   if (membersResult.error) throw membersResult.error
   if (docsResult.error) throw docsResult.error
 
-  const allOrgDocs = (docsResult.data ?? []).filter(doc => {
-    const scope: string[] = (doc.submission_scope ?? []) as string[]
-    const authorInstitution = (doc.author as { id: string; institution: string | null } | null)?.institution ?? null
-    return scope.includes('organization') && authorInstitution === institution
-  })
+  // The college that manages the book, as the database checks it. Not the author's
+  // college today: an author who moved would take the book out of the coordinator's list.
+  const allOrgDocs = (docsResult.data ?? []).filter(doc =>
+    institutionId !== null && doc.managing_institution_id === institutionId
+  )
 
   const coordinatorUserId = user.id
 

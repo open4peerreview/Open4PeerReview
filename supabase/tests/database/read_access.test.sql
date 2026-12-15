@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(50);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -108,6 +108,29 @@ select is(pg_temp.people(), '002 004', 'and only their own college''s people');
 select is(pg_temp.files(), '', 'and no files');
 select is((select count(*)::int from public.college_submitted_links()), 0, 'and none of the links');
 select is((select count(*)::int from public.document_rubrics), 0, 'and no rubrics of those books');
+
+-- A second college, then a district, then the access is taken away.
+reset role;
+insert into public.access_grants (user_id, institution_id) values ('00000000-0000-0000-0000-0000000ab004', '00000000-0000-0000-0000-0000000ac001');
+set local role authenticated;
+select pg_temp.act_as('004');
+select is(pg_temp.books(), 'College book, Draft, Unread PDF', 'with a second college, a coordinator reads its books too');
+select is(pg_temp.people(), '001 002 003 004 006', 'and the people of both');
+reset role;
+update public.access_grants set revoked_at = now() where user_id = '00000000-0000-0000-0000-0000000ab004';
+insert into public.districts (id, name) values ('00000000-0000-0000-0000-0000000ae001', 'Read District');
+update public.institutions set district_id = '00000000-0000-0000-0000-0000000ae001' where id = '00000000-0000-0000-0000-0000000ac001';
+insert into public.access_grants (user_id, district_id) values ('00000000-0000-0000-0000-0000000ab005', '00000000-0000-0000-0000-0000000ae001');
+set local role authenticated;
+select is(pg_temp.books(), '', 'without access: no books');
+select is(pg_temp.people(), '004', 'and only their own profile');
+select pg_temp.act_as('005');
+select is(pg_temp.books(), 'College book, Draft, Unread PDF', 'a district coordinator reads the books of its colleges');
+select is(pg_temp.people(), '001 002 003 005 006', 'and the people');
+select is(pg_temp.files(), '1.pdf 2.pdf', 'and the files');
+reset role;
+delete from public.access_grants where user_id = '00000000-0000-0000-0000-0000000ab005';
+set local role authenticated;
 
 -- ── A stranger ───────────────────────────────────────────────
 select pg_temp.act_as('005');

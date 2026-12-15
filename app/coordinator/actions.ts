@@ -354,6 +354,8 @@ export async function declineDocument(documentId: string, note: string) {
     .eq('document_id', documentId)
     .eq('reviewer_id', user.id)
     .is('declined_at', null)
+    .is('removed_at', null)
+    .is('cancelled_at', null)
   if (checkError) throw checkError
   if (stillActive.length > 0) throw new Error('The decline was not saved')
 

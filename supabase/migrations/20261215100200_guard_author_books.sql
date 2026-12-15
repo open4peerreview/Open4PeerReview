@@ -1,0 +1,109 @@
+-- An author cannot delete or re-scope a book that is in review.
+--
+-- Authors may update and delete their own books directly, with no limit on when
+-- or which columns. And they do not see a review until it is approved, so the
+-- author's page shows a book under review as unassigned, offers to delete it,
+-- and its own check finds no reviews. Deleting the book deletes the reviews.
+--
+-- For anyone but the database owner, this refuses:
+--   1. deleting a book on which a review has started or was submitted;
+--   2. adding or removing the rubrics of such a book: the review pages load the
+--      current list, so work on a removed rubric disappears from them;
+--   3. turning a submitted book back into a draft, or changing where it was
+--      sent, also on a draft with a started review;
+--   4. changing coordinator_released_at, which the book's coordinator sets.
+--
+-- Run it AFTER the app code of the same change is live. The old delete removes
+-- the PDF first, so a refusal would leave a book under review without its file.
+-- Otherwise it uses only tables and functions from the baseline, so it can run
+-- before or after the other coordinator migrations.
+-- Test: supabase/tests/database/author_book_guards.test.sql
+-- Safe to run more than once. Existing rows are not changed.
+
+set local lock_timeout = '5s';
+
+-- Reads reviews as the owner: the author does not see them. The locks make a
+-- review that is starting at the same moment wait, or make this wait for it:
+-- the book's stops new reviews, the reviews' stop one changing to 'in_progress'.
+create or replace function public.book_has_started_review(p_document_id uuid)
+  returns boolean
+  language plpgsql
+  security definer
+  set search_path = ''
+as $$
+begin
+  perform 1 from public.documents d where d.id = p_document_id and d.author_id = auth.uid() for update;
+  if not found then
+    return false;
+  end if;
+  perform 1 from public.reviews r where r.document_id = p_document_id order by r.id for update;
+  return exists (select 1 from public.reviews r
+                  where r.document_id = p_document_id and r.status in ('in_progress', 'submitted'));
+end;
+$$;
+
+revoke execute on function public.book_has_started_review(uuid) from public, anon;
+grant execute on function public.book_has_started_review(uuid) to authenticated;
+
+create or replace function public.guard_author_books()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user in ('postgres', 'supabase_admin', 'service_role') then
+    return coalesce(new, old);
+  end if;
+
+  if tg_op = 'DELETE' then
+    if public.book_has_started_review(old.id) then
+      raise exception 'Cannot delete a submission that is under review or has been reviewed.' using errcode = '42501';
+    end if;
+    return old;
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.coordinator_released_at := null;
+    return new;
+  end if;
+
+  if (not old.is_draft and (new.is_draft or new.submission_scope is distinct from old.submission_scope))
+     or (new.submission_scope is distinct from old.submission_scope and public.book_has_started_review(old.id)) then
+    raise exception 'A submitted book cannot go back to a draft or change where it was sent.' using errcode = '42501';
+  end if;
+  if new.coordinator_released_at is distinct from old.coordinator_released_at
+     and not public.is_org_coordinator_for_document(old.id) then
+    raise exception 'Only the coordinator can release a book.' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_author_books() from public, anon, authenticated;
+
+create or replace trigger trg_guard_author_books
+  before insert or update or delete on public.documents
+  for each row
+  execute function public.guard_author_books();
+
+create or replace function public.guard_author_book_rubrics()
+  returns trigger
+  language plpgsql
+  set search_path = ''
+as $$
+begin
+  if current_user not in ('postgres', 'supabase_admin', 'service_role')
+     and ((tg_op <> 'INSERT' and public.book_has_started_review(old.document_id))
+          or (tg_op <> 'DELETE' and public.book_has_started_review(new.document_id))) then
+    raise exception 'The rubrics of a book under review cannot change.' using errcode = '42501';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+
+revoke execute on function public.guard_author_book_rubrics() from public, anon, authenticated;
+
+create or replace trigger trg_guard_author_book_rubrics
+  before insert or update or delete on public.document_rubrics
+  for each row
+  execute function public.guard_author_book_rubrics();

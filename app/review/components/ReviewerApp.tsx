@@ -107,7 +107,7 @@ interface ReviewerAppProps {
 export function ReviewerApp({ userId, document, rubrics, existingReview, reviewNotesRows, requiresCoordinatorApproval = false }: ReviewerAppProps) {
   const [review, setReview] = useState<Review | null>(existingReview)
   const [creating, setCreating] = useState(false)
-  // The database refuses a new review without an open assignment (42501).
+  // The database refuses a new review without an open assignment, unless the book is in the public pool (42501).
   const [notAssigned, setNotAssigned] = useState(false)
 
   const supabase = createBrowserSupabase()

@@ -256,8 +256,9 @@ export async function acceptDocument(documentId: string) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  // The database refuses a review without an open assignment (trg_guard_review_assignment).
-  // A whole-book assignment (rubric_id null, old assign code) covers every rubric of the book.
+  // The database refuses a review without an open assignment, unless the book is in the
+  // public pool (trg_guard_review_assignment). A whole-book assignment (rubric_id null,
+  // old assign code) and a public book both cover every rubric of the book.
   const { data: assignmentRows, error: assignmentsError } = await supabase
     .from('document_assignments')
     .select('rubric_id')
@@ -269,13 +270,25 @@ export async function acceptDocument(documentId: string) {
 
   if (assignmentsError) throw assignmentsError
   // rubric_id is not in the generated types (types/database.types.ts) yet, hence the cast.
-  const assignments = assignmentRows as unknown as { rubric_id: string | null }[] | null
-  if (!assignments?.length) throw new Error('You are not assigned to review this document.')
+  const assignments = (assignmentRows as unknown as { rubric_id: string | null }[] | null) ?? []
 
-  const wholeBook = assignments.some(a => a.rubric_id === null)
+  let publicPool = false
+  if (assignments.length === 0) {
+    const { data: doc, error: docError } = await supabase
+      .from('documents')
+      .select('submission_scope, is_draft, author_id')
+      .eq('id', documentId)
+      .maybeSingle()
+    if (docError) throw docError
+    publicPool = !!doc && !doc.is_draft && doc.author_id !== user.id &&
+      ((doc.submission_scope ?? []) as string[]).includes('public')
+    if (!publicPool) throw new Error('You are not assigned to review this document.')
+  }
+
+  const wholeBook = publicPool || assignments.some(a => a.rubric_id === null)
   let rubricIds = wholeBook ? [] : [...new Set(assignments.map(a => a.rubric_id).filter((id): id is string => id !== null))]
 
-  // Whole book: every rubric of the document gets its own review row,
+  // Whole book or public book: every rubric of the document gets its own review row,
   // falling back to the preset rubric if none are set (mirrors ReviewerApp logic)
   if (wholeBook) {
     const { data: docRubrics } = await supabase

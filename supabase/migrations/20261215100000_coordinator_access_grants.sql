@@ -1,10 +1,7 @@
 -- Coordinator dashboard, schema step 3: who may act on a book.
 --
 -- The coordinator API checks access_grants and the college that manages the
--- book. The rules behind the old pages, which anyone can also call directly,
--- still compared names: the coordinator's college with the author's college
--- today. And any coordinator could read, add and change assignments on every
--- college's books. Both now ask the same question as the API.
+-- book. The rules behind the old pages now ask the same question.
 --
 --   1. is_org_coordinator_for_document: the caller has access to the college
 --      that manages the book. It decides the coordinator rules on reviews,

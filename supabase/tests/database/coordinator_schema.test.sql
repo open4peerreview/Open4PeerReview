@@ -317,6 +317,10 @@ select is((select managing_institution_id from public.documents where id = '0000
   '00000000-0000-0000-0000-0000000c0002'::uuid, 'a draft saved before joining a college gets the college when submitted');
 
 -- Clients cannot write the new assignment columns, whatever the old rules allow.
+insert into public.access_grants (user_id, institution_id)
+  select '00000000-0000-0000-0000-0000000b0001', managing_institution_id from public.documents
+   where id = '00000000-0000-0000-0000-0000000d0001'
+  on conflict do nothing;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000b0001","role":"authenticated"}', true);
 select throws_ok(

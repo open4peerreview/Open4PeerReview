@@ -95,6 +95,11 @@ erDiagram
   for them, removes their review rows that were never started, and clears
   `coordinator_released_at` once nobody is assigned. It refuses to decline work
   that was already started.
+- `is_org_coordinator_for_document(p_document_id)` — true when the caller has
+  access (`access_grants`) to the college that manages the book
+  (`documents.managing_institution_id`), directly or through its district. Every
+  coordinator rule on reviews, scores, comments, annotations and assignments
+  uses it, and the old coordinator page's actions ask it before they write.
 - `release_document(p_document_id)` — RPC the old coordinator page calls to
   release a book to reviewers. Only the author can update `documents`, so this
   sets `coordinator_released_at` for the author's coordinator

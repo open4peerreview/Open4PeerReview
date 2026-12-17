@@ -440,6 +440,7 @@ export type Database = {
           file_url: string | null
           id: string
           is_draft: boolean
+          managing_institution_id: string | null
           pages: Json | null
           platform: string | null
           public_review: boolean
@@ -465,6 +466,7 @@ export type Database = {
           file_url?: string | null
           id?: string
           is_draft?: boolean
+          managing_institution_id?: string | null
           pages?: Json | null
           platform?: string | null
           public_review?: boolean
@@ -490,6 +492,7 @@ export type Database = {
           file_url?: string | null
           id?: string
           is_draft?: boolean
+          managing_institution_id?: string | null
           pages?: Json | null
           platform?: string | null
           public_review?: boolean
@@ -944,6 +947,7 @@ export type Database = {
           expertise_tags: string[] | null
           id: string
           institution: string | null
+          institution_id: string | null
           onboarding_completed: boolean
           primary_discipline: string | null
           profession: string | null
@@ -959,6 +963,7 @@ export type Database = {
           expertise_tags?: string[] | null
           id: string
           institution?: string | null
+          institution_id?: string | null
           onboarding_completed?: boolean
           primary_discipline?: string | null
           profession?: string | null
@@ -974,6 +979,7 @@ export type Database = {
           expertise_tags?: string[] | null
           id?: string
           institution?: string | null
+          institution_id?: string | null
           onboarding_completed?: boolean
           primary_discipline?: string | null
           profession?: string | null

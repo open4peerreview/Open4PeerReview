@@ -185,8 +185,19 @@ export function ReviewerApp({ userId, document, rubrics, existingReview, reviewN
     return (
       <div className="flex items-center justify-center h-screen bg-slate-50">
         <div className="text-center space-y-2">
-          <p className="text-lg font-medium text-slate-700">No OER document available</p>
-          <p className="text-sm text-slate-400">Please contact an administrator to upload a document.</p>
+          <p className="text-lg font-medium text-slate-700">This OER is not available to you</p>
+          <p className="text-sm text-slate-400">It may have been removed, or your assignment may have ended. Your dashboard lists the OERs you can review.</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!review && notAssigned) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-surface">
+        <div className="text-center space-y-2">
+          <p className="text-title-md font-heading text-text-primary">You are not assigned to review this OER</p>
+          <p className="text-body-sm text-text-secondary">Accept it from your dashboard first, or ask your coordinator to assign you.</p>
         </div>
       </div>
     )

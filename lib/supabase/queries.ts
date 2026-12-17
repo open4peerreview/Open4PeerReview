@@ -41,43 +41,6 @@ export async function getRubricWithItems(
 
 // ── DOCUMENTS ─────────────────────────────────────────────────
 
-/** Fetch all documents authored by the current user */
-export async function getMyDocuments(supabase: Client) {
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('Not authenticated')
-
-  const { data, error } = await supabase
-    .from('documents')
-    .select('*')
-    .eq('author_id', user.id)
-    .order('created_at', { ascending: false })
-
-  if (error) throw error
-  return data
-}
-
-/** Fetch a single document with its assigned rubrics (and rubric items) */
-export async function getDocumentWithRubrics(supabase: Client, documentId: string) {
-  const { data, error } = await supabase
-    .from('documents')
-    .select(`
-      *,
-      document_rubrics (
-        rubric_id,
-        rubrics (
-          *,
-          rubric_items ( * )
-        )
-      )
-    `)
-    .eq('id', documentId)
-    .order('sort_order', { referencedTable: 'rubric_items' })
-    .single()
-
-  if (error) throw error
-  return data
-}
-
 /** Upload a file to Supabase Storage and insert a document row */
 export async function uploadDocument(
   supabase: Client,
@@ -97,7 +60,8 @@ export async function uploadDocument(
   if (!user) throw new Error('Not authenticated')
 
   // 1. Upload file to Storage
-  const ext = file.name.split('.').pop()
+  // The database accepts only letters and digits here.
+  const ext = (file.name.split('.').pop() ?? '').replace(/[^A-Za-z0-9]/g, '') || 'pdf'
   const storagePath = `${user.id}/${Date.now()}.${ext}`
 
   const { error: uploadError } = await supabase.storage
@@ -551,7 +515,7 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
     .select(`
       id, status, overall_comment, notes, submitted_at,
       coordinator_approval, coordinator_note, coordinator_decided_at,
-      reviewer:users!reviewer_id ( display_name, email, reviewer_type ),
+      reviewer_id,
       rubric:rubrics ( id, title ),
       review_rubric_submissions ( rubric_id, submitted_at ),
       review_scores (
@@ -573,7 +537,8 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
   // creating per-rubric rows — include those too. (Previously an !inner join on
   // review_rubric_submissions handled the first case but silently dropped the
   // second, so extension-reviewed submissions never appeared to coordinators.)
-  const releasedReviews = (data ?? []).filter(r => {
+  const names = await getPersonNames(supabase, (data ?? []).map(r => r.reviewer_id))
+  const releasedReviews = (data ?? []).map(r => ({ ...r, reviewer: names.get(r.reviewer_id) ?? null })).filter(r => {
     const row = r as { status?: string; review_rubric_submissions?: unknown[] }
     return (row.review_rubric_submissions?.length ?? 0) > 0 || row.status === 'submitted'
   })
@@ -628,138 +593,40 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
 
 /** All distinct subject_matter values stored across documents (used to populate the custom options list) */
 export async function getDistinctSubjectMatters(supabase: Client): Promise<string[]> {
-  const { data, error } = await supabase
-    .from('documents')
-    .select('subject_matter')
-
+  // Not in the generated types yet, hence the casts.
+  const { data, error } = await supabase.rpc('used_subject_matters' as never)
   if (error) throw error
-  return [...new Set((data ?? []).map(d => d.subject_matter).filter(Boolean))]
+  return (data ?? []) as string[]
 }
 
-/** Reviewer dashboard: all documents with their rubric assignments and this reviewer's review status */
+type PersonName = { id: string; display_name: string | null; reviewer_type: string | null }
+
+/** Names of people whose profile the viewer may not read. Never their email. */
+async function getPersonNames(supabase: Client, ids: string[]): Promise<Map<string, PersonName>> {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return new Map()
+  const { data, error } = await supabase.rpc('person_names' as never, { p_ids: unique } as never)
+  if (error) throw error
+  return new Map(((data ?? []) as PersonName[]).map(p => [p.id, p]))
+}
+
+/** Reviewer dashboard: the documents this person can read, with rubrics, their own reviews and the author's name */
 export async function getAllDocumentsWithRubrics(supabase: Client) {
   const { data, error } = await supabase
     .from('documents')
     .select(`
       id, title, file_type, platform, created_at, subject_matter,
       creative_commons_license, third_party_content_disclosure, source_url, course_access_code, public_review,
-      author:users!author_id ( id, display_name, email ),
+      author_id,
       document_rubrics ( rubric:rubrics ( id, title, rubric_items ( id ) ) ),
       reviews ( id, status, reviewer_id, submitted_at, rubric_id, notes, review_scores ( id, rubric_item_id, criterion_scores ), review_rubric_submissions ( rubric_id ) )
     `)
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data ?? []
-}
-/** Coordinator dashboard: high-level stats */
-export async function getCoordinatorStats(supabase: Client) {
-  const [docsResult, reviewsResult, usersResult] = await Promise.all([
-    supabase.from('documents').select('id', { count: 'exact' }),
-    supabase.from('reviews').select('id, status'),
-    supabase.from('users').select('id', { count: 'exact' }),
-  ])
-
-  const reviews = reviewsResult.data ?? []
-  return {
-    documentCount: docsResult.count ?? 0,
-    reviewTotal: reviews.length,
-    reviewsInProgress: reviews.filter(r => r.status === 'assigned' || r.status === 'in_progress').length,
-    reviewsSubmitted: reviews.filter(r => r.status === 'submitted').length,
-    userCount: usersResult.count ?? 0,
-  }
-}
-
-/** Coordinator dashboard: all documents with author info and review breakdown */
-export async function getAllDocumentsForCoordinator(supabase: Client) {
-  const { data, error } = await supabase
-    .from('documents')
-    .select(`
-      id, title, file_type, created_at,
-      author:users!author_id ( display_name, email ),
-      document_rubrics ( rubric:rubrics ( id, title ) ),
-      reviews ( id, status )
-    `)
-    .order('created_at', { ascending: false })
-
-  if (error) throw error
-  return data ?? []
-}
-
-/** Reviewer dashboard: documents visible to this reviewer based on their institution, scope, and direct assignments */
-export async function getDocumentsForReviewer(supabase: Client, userId: string) {
-  const [profileResult, docsResult, assignmentsResult, declinesResult, acceptancesResult] = await Promise.all([
-    supabase
-      .from('users')
-      .select('institution')
-      .eq('id', userId)
-      .single(),
-    supabase
-      .from('documents')
-      .select(`
-        id, title, file_type, created_at, subject_matter,
-        creative_commons_license, third_party_content_disclosure,
-        submission_scope, coordinator_released_at, is_draft,
-        author:users!author_id ( id, display_name, email, institution ),
-        document_rubrics ( rubric:rubrics ( id, title, rubric_items ( id ) ) ),
-        reviews ( id, status, reviewer_id, submitted_at, review_scores ( id, score ) )
-      `)
-      .eq('is_draft', false)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('document_assignments')
-      .select('document_id')
-      .eq('reviewer_id', userId),
-    supabase
-      .from('review_declines')
-      .select('document_id')
-      .eq('reviewer_id', userId),
-    supabase
-      .from('document_acceptances')
-      .select('document_id')
-      .eq('reviewer_id', userId),
-  ])
-
-  if (profileResult.error) throw profileResult.error
-  if (docsResult.error) throw docsResult.error
-
-  const reviewerInstitution = profileResult.data?.institution ?? null
-  const assignedDocIds = new Set(
-    (assignmentsResult.data ?? []).map(a => a.document_id)
-  )
-  const declinedDocIds = new Set(
-    (declinesResult.data ?? []).map(d => d.document_id)
-  )
-  const acceptedDocIds = new Set(
-    (acceptancesResult.data ?? []).map(a => a.document_id)
-  )
-
-  const visible = (docsResult.data ?? []).filter(doc => {
-    if (declinedDocIds.has(doc.id)) return false
-
-    // Coordinator-assigned docs are always visible to the assignee, even if they
-    // are also the document author (coordinator may assign themselves during testing).
-    if (assignedDocIds.has(doc.id)) return true
-
-    // For the open pool, an author should not review their own document.
-    const authorId = (doc.author as { id: string } | null)?.id
-    if (authorId === userId) return false
-
-    const scope: string[] = (doc.submission_scope ?? []) as string[]
-    const authorInstitution = (doc.author as { institution: string | null } | null)?.institution ?? null
-
-    if (scope.includes('public')) return reviewerInstitution === null
-    if (
-      scope.includes('organization') &&
-      doc.coordinator_released_at &&
-      reviewerInstitution &&
-      authorInstitution === reviewerInstitution
-    ) return true
-
-    return false
-  })
-
-  return { documents: visible, acceptedDocIds, assignedDocIds }
+  const documents = data ?? []
+  const names = await getPersonNames(supabase, documents.map(d => d.author_id))
+  return documents.map(d => ({ ...d, author: names.get(d.author_id) ?? null }))
 }
 
 /** Coordinator dashboard: org members, pending org submissions, and released submissions */
@@ -776,7 +643,7 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   const institution = coordProfile?.institution ?? null
   const institutionId = coordProfile?.institution_id ?? null
 
-  const [membersResult, docsResult, rubricsResult, subjectMattersResult] = await Promise.all([
+  const [membersResult, docsResult, rubricsResult, linksResult] = await Promise.all([
     institution
       ? supabase
           .from('users')
@@ -784,20 +651,21 @@ export async function getCoordinatorDashboardData(supabase: Client) {
           .eq('institution', institution)
           .order('display_name', { ascending: true })
       : Promise.resolve({ data: [], error: null }),
-    institution
+    institutionId
       ? supabase
           .from('documents')
           .select(`
-            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload, managing_institution_id,
+            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload,
             authors, platform, subject_matter, creative_commons_license, public_review,
             author:users!author_id ( id, display_name, email, institution ),
             document_rubrics ( rubric:rubrics ( id, title ) ),
             reviews ( id, status, coordinator_approval, submitted_at, rubric_id, reviewer:users!reviewer_id ( id, display_name, email ) )
           `)
+          .eq('managing_institution_id', institutionId)
           .order('created_at', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
     supabase.from('rubrics').select('id, title').order('title'),
-    supabase.from('documents').select('subject_matter'),
+    supabase.rpc('college_submitted_links' as never),
   ])
 
   if (membersResult.error) throw membersResult.error
@@ -805,9 +673,7 @@ export async function getCoordinatorDashboardData(supabase: Client) {
 
   // The college that manages the book, as the database checks it. Not the author's
   // college today: an author who moved would take the book out of the coordinator's list.
-  const allOrgDocs = (docsResult.data ?? []).filter(doc =>
-    institutionId !== null && doc.managing_institution_id === institutionId
-  )
+  const allOrgDocs = docsResult.data ?? []
 
   const coordinatorUserId = user.id
 
@@ -843,25 +709,18 @@ export async function getCoordinatorDashboardData(supabase: Client) {
         .in('document_id', managedDocIds)
     : { data: [] as { document_id: string; decline_note: string | null; declined_at: string | null; removed_at: string | null; cancelled_at: string | null; reviewer: { id: string; display_name: string | null; email: string } | null }[], error: null }
 
-  const allSubjectMatters = [...new Set((subjectMattersResult.data ?? []).map(d => d.subject_matter).filter(Boolean))]
-
-  // Every OER URL submitted by members of the coordinator's institution (for the Domains view)
-  const memberIds = (membersResult.data ?? []).map(m => m.id)
-  const { data: memberDocs } = memberIds.length
-    ? await supabase
-        .from('documents')
-        .select('id, author_id, source_url, platform, created_at')
-        .in('author_id', memberIds)
-        .not('source_url', 'is', null)
-    : { data: [] as { id: string; author_id: string; source_url: string | null; platform: string | null; created_at: string }[] }
+  // Links submitted by members of the coordinator's institution (for the Domains view)
+  if (linksResult.error) throw linksResult.error
+  const memberIds = new Set((membersResult.data ?? []).map(m => m.id))
+  const memberDocs = ((linksResult.data ?? []) as { author_id: string; source_url: string | null; platform: string | null; created_at: string }[])
+    .filter(link => memberIds.has(link.author_id))
 
   return {
     institution,
     coordinatorUserId,
     members: membersResult.data ?? [],
-    memberDocs: memberDocs ?? [],
+    memberDocs,
     rubrics: (rubricsResult.data ?? []) as { id: string; title: string }[],
-    customSubjectMatters: allSubjectMatters,
     pending,
     released,
     readyToRelease,

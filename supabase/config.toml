@@ -267,6 +267,12 @@ content_path = "./supabase/templates/confirmation.html"
 subject = "Reset your Open4PeerReview password"
 content_path = "./supabase/templates/recovery.html"
 
+# Same pattern again, for the email-change confirmation link (type=email_change).
+# double_confirm_changes above means this goes to both the old and new address.
+[auth.email.template.email_change]
+subject = "Confirm your new Open4PeerReview email address"
+content_path = "./supabase/templates/email-change.html"
+
 # Uncomment to customize email template
 # [auth.email.template.invite]
 # subject = "You have been invited"

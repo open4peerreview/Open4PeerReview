@@ -104,8 +104,8 @@ How this platform has to plug into a larger organization and its ecosystem.
 | Area | Requirement |
 | --- | --- |
 | **Identity** | Sign-in that supports multi-role users and email-based onboarding today. A larger org may want single sign-on; confirm early since roles drive routing and data access. |
-| **Backend as code** | The live database is the schema of record, and **none of its 65 migrations are in the repo**. Before anyone else can safely change the backend, it needs to be captured as versioned migrations (tables, access rules, functions, storage rules, seed data). A reference export of policies, functions, and triggers is in `supabase/exports/`, but it's a snapshot, not a replacement. |
-| **Environments** | Separate dev, staging, and production, each with its own data and keys. Right now, day-to-day development points at the hosted project because a local copy can't be rebuilt from the repo. |
+| **Backend as code** | *(Done since this snapshot — see [database.md](database.md).)* The schema, RLS, and seed data are now captured as versioned migrations in `supabase/migrations/`, run locally via the Supabase CLI and checked in CI. |
+| **Environments** | *(Done since this snapshot — see [config-and-environment.md](config-and-environment.md) and [releasing.md](releasing.md).)* Local, staging, and production are separate, each with its own data and keys; a local copy now builds from the repo via the Supabase CLI. |
 | **Browser extension distribution** | Needs an owning publisher account, a store listing (not yet public), and a plan for narrowing its broad permissions, since they slow store review. |
 | **External content sources** | OLI Torus and public OER sites (OpenStax, Pressbooks). Moving hosts or domains means coordinated edits in several places (see Section 6). |
 | **AI provider** | Swappable. The provider call and prompt-building are contained in one module. |
@@ -172,6 +172,6 @@ The system stores reviewer annotations and scores, extension screenshots, web-pa
 | Week | Focus |
 | --- | --- |
 | 1 | Transfer accounts and rotate keys. Confirm domain and database project. Get the app running against a non-production database. |
-| 2 | Capture the backend as versioned migrations. Add an environment template. Review the URL-fetching guard. |
+| 2 | ~~Capture the backend as versioned migrations.~~ Done — see `supabase/migrations/`. Add an environment template. Review the URL-fetching guard. |
 | 3 | Stand up automated checks. Run the access-control audit and fix the high-priority items. Add error tracking and rate limits. |
 | 4 | Write tests for multi-rubric review state and autosave. Narrow the extension's permissions. Decide Coordinator and Adopter scope. |

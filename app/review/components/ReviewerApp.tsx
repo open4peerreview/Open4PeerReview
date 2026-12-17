@@ -203,6 +203,17 @@ export function ReviewerApp({ userId, document, rubrics, existingReview, reviewN
     )
   }
 
+  if (!review && notAssigned) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-surface">
+        <div className="text-center space-y-2">
+          <p className="text-title-md font-heading text-text-primary">You are not assigned to review this OER</p>
+          <p className="text-body-sm text-text-secondary">Accept it from your dashboard first, or ask your coordinator to assign you.</p>
+        </div>
+      </div>
+    )
+  }
+
   if (!review) {
     return (
       <div className="flex items-center justify-center h-screen bg-slate-50">

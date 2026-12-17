@@ -10,6 +10,7 @@ insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000f102', 'assign-guard-whole-book@example.test'),
   ('00000000-0000-0000-0000-00000000f103', 'assign-guard-one-rubric@example.test'),
   ('00000000-0000-0000-0000-00000000f104', 'assign-guard-coordinator@example.test');
+-- Coordinator access follows the list of colleges.
 insert into public.institutions (name) values ('Guard College') on conflict do nothing;
 update public.users set institution = 'Guard College', roles = '{author}'      where id = '00000000-0000-0000-0000-00000000f101';
 update public.users set institution = 'Guard College', roles = '{reviewer}'    where id = '00000000-0000-0000-0000-00000000f102';

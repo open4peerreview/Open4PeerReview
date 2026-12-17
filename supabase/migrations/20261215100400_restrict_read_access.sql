@@ -74,7 +74,8 @@ create or replace function public.reviewer_may_start_review(
   security definer
   set search_path = ''
 as $$
-  select p_reviewer_id = auth.uid() and (
+  -- coalesce: signed out, auth.uid() is null, and the trigger only refuses a false.
+  select coalesce(p_reviewer_id = auth.uid(), false) and (
          exists (
            select 1
              from public.document_assignments a

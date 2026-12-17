@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(75);
+select plan(76);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -78,6 +78,10 @@ select pg_temp.act_as('002');
 select is(public.reviewer_may_start_review('00000000-0000-0000-0000-0000000ad001',
             (select id from public.rubrics where is_preset order by title limit 1), '00000000-0000-0000-0000-0000000ab002'),
           true, 'the reviewer learns it about themself');
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+select is(public.reviewer_may_start_review('00000000-0000-0000-0000-0000000ad001',
+            (select id from public.rubrics where is_preset order by title limit 1), '00000000-0000-0000-0000-0000000ab002'),
+          false, 'signed out, the answer is no, not unknown');
 select pg_temp.act_as('002');
 select is(pg_temp.books(), 'College book', 'an assigned reviewer reads that book only');
 select is(pg_temp.people(), '002', 'and not the author''s profile');

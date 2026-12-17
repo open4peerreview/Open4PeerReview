@@ -200,10 +200,6 @@ export function SubmissionModal({
       } else {
         setSourceTab('openstax')
         setOpenstaxUrl(doc.source_url ?? doc.file_url ?? '')
-        // Without these, submitting the draft would leave its extra pages out.
-        setAdditionalPageUrls(((doc.pages ?? []) as (string | { url?: string })[])
-          .map(page => (typeof page === 'string' ? page : page.url ?? ''))
-          .filter(url => url !== ''))
         setStep(coordinator ? 1 : rubricIds.length === 0 ? 2 : !doc.creative_commons_license ? 3 : 5)
       }
     }

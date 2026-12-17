@@ -160,9 +160,10 @@ select is((select coordinator_approval::text from public.reviews where id = '870
 -- ── The managing college ─────────────────────────────────────
 
 -- A book already in review keeps its college when the author resubmits it.
+-- (Only the team can turn a submitted book back into a draft.)
+update public.documents set is_draft = true where id = 'a7000000-0000-0000-0000-000000000002';
 set local role authenticated;
 select pg_temp.sign_in('b7000000-0000-0000-0000-000000000010');
-update public.documents set is_draft = true where id = 'a7000000-0000-0000-0000-000000000002';
 update public.users set institution = 'Lp South' where id = auth.uid();
 update public.documents set is_draft = false where id = 'a7000000-0000-0000-0000-000000000002';
 -- Books sent to the college and the pool at once are the college's, as on the old page.

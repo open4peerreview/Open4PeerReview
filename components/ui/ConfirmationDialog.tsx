@@ -9,7 +9,8 @@ interface ConfirmationDialogProps {
   title: string
   message: string
   confirmLabel: string
-  discardLabel: string
+  /** Leave out to show the confirm button only. */
+  discardLabel?: string
   onConfirm: () => void
   onDiscard: () => void
 }
@@ -53,9 +54,11 @@ export function ConfirmationDialog({
 
           {/* Actions */}
           <div className="flex items-center justify-between gap-3 mt-6">
-            <Button variant="destructive" size="md" onClick={onDiscard}>
-              {discardLabel}
-            </Button>
+            {discardLabel && (
+              <Button variant="destructive" size="md" onClick={onDiscard}>
+                {discardLabel}
+              </Button>
+            )}
             <Button variant="primary" size="md" onClick={onConfirm}>
               {confirmLabel}
             </Button>

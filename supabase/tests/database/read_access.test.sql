@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(73);
+select plan(75);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -75,6 +75,10 @@ delete from public.documents where title = 'Returned row 2';
 
 -- ── Reviewers ────────────────────────────────────────────────
 select pg_temp.act_as('002');
+select is(public.reviewer_may_start_review('00000000-0000-0000-0000-0000000ad001',
+            (select id from public.rubrics where is_preset order by title limit 1), '00000000-0000-0000-0000-0000000ab002'),
+          true, 'the reviewer learns it about themself');
+select pg_temp.act_as('002');
 select is(pg_temp.books(), 'College book', 'an assigned reviewer reads that book only');
 select is(pg_temp.people(), '002', 'and not the author''s profile');
 select is((select display_name from public.person_names('{00000000-0000-0000-0000-0000000ab001}')), 'North Author', 'but gets the author''s name');
@@ -126,6 +130,10 @@ insert into public.access_grants (user_id, district_id) values ('00000000-0000-0
 set local role authenticated;
 select is(pg_temp.books(), '', 'without access: no books');
 select is(pg_temp.people(), '004', 'and only their own profile');
+select pg_temp.act_as('005');
+select is(public.reviewer_may_start_review('00000000-0000-0000-0000-0000000ad001',
+            (select id from public.rubrics where is_preset order by title limit 1), '00000000-0000-0000-0000-0000000ab002'),
+          false, 'nobody learns whether someone else is assigned');
 select pg_temp.act_as('005');
 select is(pg_temp.books(), 'College book, Draft, Unread PDF', 'a district coordinator reads the books of its colleges');
 select is(pg_temp.people(), '001 002 003 005 006', 'and the people');

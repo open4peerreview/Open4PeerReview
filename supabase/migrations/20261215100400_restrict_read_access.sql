@@ -60,6 +60,56 @@ as $$
       or coalesce(public.current_user_role() = 'admin', false);
 $$;
 
+-- As in 20261214210000, but it only answers for the caller: for anyone else it
+-- told whether that person was assigned to the book. Reviews for other people
+-- are refused by the table's rules anyway.
+create or replace function public.reviewer_may_start_review(
+  p_document_id uuid,
+  p_rubric_id uuid,
+  p_reviewer_id uuid
+)
+  returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = ''
+as $$
+  select p_reviewer_id = auth.uid() and (
+         exists (
+           select 1
+             from public.document_assignments a
+            where a.document_id = p_document_id
+              and a.reviewer_id = p_reviewer_id
+              and (a.rubric_id is null or a.rubric_id = p_rubric_id)
+              and a.declined_at is null
+              and a.removed_at is null
+              and a.cancelled_at is null
+         )
+      or exists (
+           select 1
+             from public.documents d
+            where d.id = p_document_id
+              and 'public' = any (d.submission_scope)
+              and d.is_draft is not true
+              and d.author_id is distinct from p_reviewer_id
+              and (
+                exists (
+                  select 1 from public.document_rubrics dr
+                   where dr.document_id = d.id and dr.rubric_id = p_rubric_id
+                )
+                or (
+                  not exists (
+                    select 1 from public.document_rubrics dr where dr.document_id = d.id
+                  )
+                  and exists (
+                    select 1 from public.rubrics r where r.id = p_rubric_id and r.is_preset
+                  )
+                )
+              )
+         )
+  );
+$$;
+
 create or replace function public.can_read_person(p_user_id uuid, p_institution_id uuid)
   returns boolean
   language sql

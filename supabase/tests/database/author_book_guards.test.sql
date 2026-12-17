@@ -3,7 +3,7 @@
 -- The locks need two connections and are not covered here; they were checked by hand.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(44);
 
 insert into public.institutions (name) values ('Guard College');
 insert into auth.users (id, email) values
@@ -123,6 +123,22 @@ select lives_ok(
   $$ insert into public.document_rubrics (document_id, rubric_id)
      select '00000000-0000-0000-0000-0000000fd004', id from public.rubrics where is_preset order by title limit 2 $$,
   'and chosen again');
+
+-- A page open since before the guard, or a second window, submits before saving the rubrics.
+select lives_ok($$ insert into public.documents (id, author_id, title, submission_scope, is_draft)
+                   values ('00000000-0000-0000-0000-0000000fd021', '00000000-0000-0000-0000-0000000fb001', 'No rubrics yet', '{organization}', false) $$,
+  'a book can be submitted before its rubrics');
+select lives_ok(
+  $$ insert into public.document_rubrics (document_id, rubric_id, assigned_at)
+     select '00000000-0000-0000-0000-0000000fd021', id, now() + interval '1 year' from public.rubrics where is_preset order by title limit 2 $$,
+  'and then gets them');
+reset role;
+update public.document_rubrics set assigned_at = assigned_at - interval '1 minute' where document_id = '00000000-0000-0000-0000-0000000fd021';
+set local role authenticated;
+select throws_ok(
+  $$ insert into public.document_rubrics (document_id, rubric_id)
+     select '00000000-0000-0000-0000-0000000fd021', id from public.rubrics where is_preset order by title offset 2 limit 1 $$,
+  '42501', null, 'but only once: its date was set by the database, not the author');
 
 -- ── What an author still does ────────────────────────────────
 select lives_ok($$ update public.documents set title = 'Renamed', report_status = 'private' where id = '00000000-0000-0000-0000-0000000fd002' $$,

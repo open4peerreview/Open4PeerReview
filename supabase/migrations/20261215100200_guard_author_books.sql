@@ -132,10 +132,22 @@ declare
   v_books uuid[] := array[case when tg_op <> 'INSERT' then old.document_id end,
                           case when tg_op <> 'DELETE' then new.document_id end];
 begin
-  if current_user not in ('postgres', 'supabase_admin', 'service_role') and exists (
+  if current_user in ('postgres', 'supabase_admin', 'service_role') then
+    return coalesce(new, old);
+  end if;
+  if tg_op = 'INSERT' then
+    new.assigned_at := now(); -- the check below relies on it
+  end if;
+  if exists (
     select 1 from public.documents d
      where d.id = any (v_books) and d.author_id = auth.uid()
        and (not d.is_draft or public.book_has_started_review(d.id, false))
+       -- A submitted book without rubrics gets its first ones, in one go: a page
+       -- open since before this file, or a second window, can submit a book before
+       -- its rubrics are saved.
+       and not (tg_op = 'INSERT' and not public.book_has_started_review(d.id, false)
+                and not exists (select 1 from public.document_rubrics x
+                                 where x.document_id = d.id and x.assigned_at < now()))
   ) then
     raise exception 'The rubrics of a book that was submitted or is under review cannot change.' using errcode = '42501';
   end if;

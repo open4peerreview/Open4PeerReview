@@ -146,27 +146,48 @@ directly or bookmark.
 
 ### Emails from Supabase Auth
 
-Links in sign-up and password-reset emails go to `/auth/confirm` with a token hash, which the
-server verifies, so they work on any device.
+Three templates are checked in: sign-up confirmation, password reset, and email-change
+confirmation. Each links to `/auth/confirm` with a token hash, which the server verifies —
+this makes the sign-up and password-reset links work in any browser, not just the one that
+started the flow (unlike Supabase's default link style, which requires an active session in
+that same browser). The email-change link is a partial exception — see the caveat below.
 
 - **Local:** sign-up asks for confirmation, as on the hosted projects. Read the
   mail at http://localhost:54324. Links go to `http://localhost:3000`. The
   templates are in `supabase/templates/`. In the first seconds after
   `npx supabase start` a mail can still use Supabase's default template; sign up
   again a minute later.
-- **Staging and production:** set these by hand in each project's dashboard,
-  under Authentication. Merging code does not change them.
-  1. Email Templates → Confirm signup: the same link as in the local template,
+- **Staging and production:** every template change made in this repo is **local only**
+  until it's pasted by hand into that project's dashboard, under Authentication → Email
+  Templates — merging code does not change what's actually sent. Whenever
+  `supabase/templates/*.html` or the subject lines in `supabase/config.toml` change, copy
+  the new HTML *and* its subject into both the staging and production dashboards:
+  1. Confirm signup: the HTML from `confirmation.html`, subject from
+     `[auth.email.template.confirmation]` — the link is
      `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
-  2. Email Templates → Reset password: the link in `recovery.html`, the same
-     with `type=recovery`.
-  3. URL Configuration → Site URL: that environment's own address. Redirect
+  2. Reset password: the HTML from `recovery.html`, subject from
+     `[auth.email.template.recovery]` — same link with `type=recovery`.
+  3. Change Email Address: the HTML from `email-change.html`, subject from
+     `[auth.email.template.email_change]` — same link with `type=email_change`.
+  4. URL Configuration → Site URL: that environment's own address. Redirect
      URLs: add `<that address>/auth/callback**`, which reset links use until
      step 2 is done.
 
-  Until steps 1 and 2 are done, emails keep the old link. It works only in the
-  browser that asked for it; elsewhere the page explains that the link is not
-  valid.
+  Until steps 1–3 are done for a given template, that email keeps Supabase's default
+  link style instead. That default link only works in the browser that asked for it;
+  elsewhere the page explains that the link is not valid.
+
+- **Email-change caveat:** because `double_confirm_changes` is on
+  (`supabase/config.toml`), changing an email sends **two** separate links, one to the old
+  address and one to the new one, each with its own token. In testing, the **new**-address
+  link works in any browser, same as sign-up/reset. The **old**-address link only works in
+  a browser that already has a valid, signed-in session for that account — Supabase's
+  verification for that side doesn't start a new session the way the others do, so
+  `/auth/confirm`'s profile lookup fails and the page reports "that link is not valid," even
+  though the link itself is fine. There's also no confirmation message either way — a
+  successful click silently lands on the dashboard, so there's no way to tell "confirmed my
+  side" from "the change is fully complete." Neither of these is something `/auth/confirm`
+  currently handles specially; see the open follow-up items tracked for this.
 
 ## Type regeneration
 

@@ -33,6 +33,10 @@ from (values
 ) as v(id, n, status, approval, note, decided)
 join rubric_no r on r.n = v.n;
 
+-- A reviewer starts a review only for assigned work (review_assignment_guard).
+insert into public.document_assignments (document_id, reviewer_id, assigned_by)
+values ('00000000-0000-0000-0000-00000000b201', '00000000-0000-0000-0000-00000000b102', '00000000-0000-0000-0000-00000000b103');
+
 -- The reviewer.
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000b102","role":"authenticated"}', true);

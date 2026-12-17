@@ -17,6 +17,7 @@ production environment split.
 | [config-and-environment.md](config-and-environment.md) | Environment variables (Supabase + Gemini), where secrets come from, npm scripts, local Supabase setup, and type regeneration. |
 | [frontend.md](design-system.md) | Design tokens, the `ui/` / `patterns/` / `layout/` component structure, the `cx()` convention, and Tailwind v4 usage. |
 | [extension.md](extension.md) | The MV3 manifest, Shadow DOM isolation, the separate esbuild pipeline, packaging/publishing, and the `<all_urls>` and domain-coupling caveats. |
+| [releasing.md](releasing.md) | The runbook for publishing a GitHub Release: pre-release checklist, publishing steps, post-release checks, rollback/fix-forward, and what each release-workflow failure means. |
 
 ## Where to start
 
@@ -25,13 +26,12 @@ production environment split.
 - **Setting up locally?** [config-and-environment.md](config-and-environment.md).
 - **Working on UI?** [frontend.md](design-system.md).
 - **Working on the extension?** [extension.md](extension.md).
+- **Publishing a release?** [releasing.md](releasing.md).
 
 ## Open issues these docs flag
 
 - **`<all_urls>` host permission** is broader than needed — narrow to
   `proton.oli.cmu.edu` and the app origin. See [extension.md](extension.md).
-- **No top-level migrations** — schema and RLS live only in the hosted Supabase
-  project (`schema.sql` is an empty placeholder). See [database.md](database.md).
 - **`cx()` is copy-pasted** across ~28 components — extract to a shared util.
   See [frontend.md](frontend.md).
 - **Per-environment values live in `extension/build.mjs`** — the site URL and

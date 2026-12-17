@@ -27,6 +27,8 @@ insert into public.documents (id, author_id, title, submission_scope, is_draft, 
   ('00000000-0000-0000-0000-0000000ad002', '00000000-0000-0000-0000-0000000ab001', 'Other book',   '{}',             false, 'html', null, 'https://public.example.org/a', 'Read public subject', null),
   ('00000000-0000-0000-0000-0000000ad003', '00000000-0000-0000-0000-0000000ab001', 'Draft',        '{organization}', true,  'html', null, 'https://draft.example.org/a', 'Read draft subject', null),
   ('00000000-0000-0000-0000-0000000ad004', '00000000-0000-0000-0000-0000000ab001', 'Unread PDF',   '{organization}', false, 'pdf',  '00000000-0000-0000-0000-0000000ab001/2.pdf', null, 'Read subject', null);
+-- CI starts only the database, without the buckets of config.toml.
+insert into storage.buckets (id, name, public) values ('documents', 'documents', false), ('openstax-snapshots', 'openstax-snapshots', false) on conflict (id) do nothing;
 insert into storage.objects (bucket_id, name) values
   ('documents', '00000000-0000-0000-0000-0000000ab001/1.pdf'),
   ('documents', '00000000-0000-0000-0000-0000000ab001/2.pdf');

@@ -2,6 +2,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getSignedUrl } from '@/lib/supabase/queries'
+import { assignedRubrics } from './assignedRubrics'
 import { ReviewerApp, type Review, type OERPage, type ReviewNotesRow } from './components/ReviewerApp'
 
 export default async function ReviewerPage({
@@ -76,6 +77,17 @@ export default async function ReviewerPage({
         .order('title')
       rubricsRaw = data ?? []
     }
+
+    const { data: openAssignments } = await supabase
+      .from('document_assignments')
+      .select('rubric_id')
+      .eq('document_id', document.id)
+      .eq('reviewer_id', user.id)
+      .is('declined_at', null)
+      .is('removed_at', null)
+      .is('cancelled_at', null)
+    // rubric_id is not in the generated types (types/database.types.ts) yet, hence the cast.
+    rubricsRaw = assignedRubrics(rubricsRaw, (openAssignments as unknown as { rubric_id: string | null }[] | null) ?? [])
   }
 
   const rubrics = rubricsRaw.map(({ rubric_items, ...r }) => ({
@@ -103,6 +115,7 @@ export default async function ReviewerPage({
           .from('reviews')
           .select(reviewSelect)
           .eq('id', reviewId)
+          .eq('document_id', document.id)
           .eq('reviewer_id', user.id)
           .maybeSingle()
       : rubricIds.length > 0

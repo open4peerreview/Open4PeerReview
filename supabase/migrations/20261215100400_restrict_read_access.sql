@@ -132,8 +132,9 @@ $$;
 -- For the triggers below, which run whoever writes: has review work begun on the
 -- book that uses this file? Started means the same as in book_has_started_review
 -- (20261215100200): reviewers can save notes, scores and comments while the
--- status is still 'assigned'. Clients cannot call it.
-create or replace function public.file_review_started(p_storage_path text)
+-- status is still 'assigned'. Clients cannot call it. p_asked_by: count only
+-- the books of this person.
+create or replace function public.file_review_started(p_storage_path text, p_asked_by uuid default null)
   returns boolean
   language sql
   stable
@@ -144,6 +145,7 @@ as $$
                    join public.reviews r on r.document_id = d.id
                   where d.storage_path = p_storage_path
                     and split_part(p_storage_path, '/', 1) in (d.author_id::text, d.submitted_by::text)
+                    and (p_asked_by is null or p_asked_by in (d.author_id, d.submitted_by))
                     and (r.status in ('in_progress', 'submitted')
                       or r.submitted_at is not null
                       or r.started_at is not null
@@ -154,7 +156,7 @@ as $$
                       or exists (select 1 from public.review_rubric_submissions x where x.review_id = r.id)));
 $$;
 
-revoke execute on function public.file_review_started(text) from public, anon, authenticated;
+revoke execute on function public.file_review_started(text, uuid) from public, anon, authenticated;
 
 -- The same for the storage rules, which run as the uploader. It answers only the
 -- book's author and who submitted it: anyone else would learn whether a book's
@@ -166,10 +168,8 @@ create or replace function public.file_in_review(p_storage_path text)
   security definer
   set search_path = ''
 as $$
-  select exists (select 1 from public.documents d
-                  where d.storage_path = p_storage_path
-                    and auth.uid() in (d.author_id, d.submitted_by))
-     and public.file_review_started(p_storage_path);
+  -- Only books of the caller count, also if another book used the same path.
+  select auth.uid() is not null and public.file_review_started(p_storage_path, auth.uid());
 $$;
 
 -- A book uses the file, but belongs to someone else than who uploaded it.

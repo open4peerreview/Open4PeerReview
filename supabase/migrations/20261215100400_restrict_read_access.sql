@@ -129,10 +129,11 @@ as $$
            and public.coordinator_can_manage(auth.uid(), d.managing_institution_id));
 $$;
 
--- For the storage rules: the caller may not see the review. Started means the
--- same as in book_has_started_review (20261215100200): reviewers can save notes,
--- scores and comments while the status is still 'assigned'.
-create or replace function public.file_in_review(p_storage_path text)
+-- For the triggers below, which run whoever writes: has review work begun on the
+-- book that uses this file? Started means the same as in book_has_started_review
+-- (20261215100200): reviewers can save notes, scores and comments while the
+-- status is still 'assigned'. Clients cannot call it.
+create or replace function public.file_review_started(p_storage_path text)
   returns boolean
   language sql
   stable
@@ -151,6 +152,24 @@ as $$
                       or exists (select 1 from public.score_comments x where x.review_id = r.id)
                       or exists (select 1 from public.annotations x where x.review_id = r.id)
                       or exists (select 1 from public.review_rubric_submissions x where x.review_id = r.id)));
+$$;
+
+revoke execute on function public.file_review_started(text) from public, anon, authenticated;
+
+-- The same for the storage rules, which run as the uploader. It answers only the
+-- book's author and who submitted it: anyone else would learn whether a book's
+-- review has begun.
+create or replace function public.file_in_review(p_storage_path text)
+  returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = ''
+as $$
+  select exists (select 1 from public.documents d
+                  where d.storage_path = p_storage_path
+                    and auth.uid() in (d.author_id, d.submitted_by))
+     and public.file_review_started(p_storage_path);
 $$;
 
 -- A book uses the file, but belongs to someone else than who uploaded it.
@@ -239,7 +258,7 @@ as $$
 begin
   if new.bucket_id = 'documents'
      and (tg_op = 'INSERT' or new.version is distinct from old.version or new.name is distinct from old.name)
-     and (public.file_in_review(new.name) or public.file_handed_over(new.name)) then
+     and (public.file_review_started(new.name) or public.file_handed_over(new.name)) then
     raise exception 'The PDF of a book under review cannot change.' using errcode = '42501';
   end if;
   return new;

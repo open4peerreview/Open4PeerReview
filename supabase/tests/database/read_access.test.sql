@@ -2,7 +2,7 @@
 -- Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(78);
 
 insert into public.institutions (id, name) values
   ('00000000-0000-0000-0000-0000000ac001', 'Read North'), ('00000000-0000-0000-0000-0000000ac002', 'Read South');
@@ -134,6 +134,10 @@ insert into public.access_grants (user_id, district_id) values ('00000000-0000-0
 set local role authenticated;
 select is(pg_temp.books(), '', 'without access: no books');
 select is(pg_temp.people(), '004', 'and only their own profile');
+select pg_temp.act_as('005');
+select is(public.file_in_review('00000000-0000-0000-0000-0000000ab001/1.pdf'), false, 'nobody else learns whether a book''s review has begun');
+select pg_temp.act_as('001');
+select is(public.file_in_review('00000000-0000-0000-0000-0000000ab001/1.pdf'), true, 'its author does');
 select pg_temp.act_as('005');
 select is(public.reviewer_may_start_review('00000000-0000-0000-0000-0000000ad001',
             (select id from public.rubrics where is_preset order by title limit 1), '00000000-0000-0000-0000-0000000ab002'),

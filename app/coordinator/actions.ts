@@ -14,31 +14,24 @@ async function markReleased(supabase: Awaited<ReturnType<typeof createClient>>, 
   if (error) throw error
 }
 
+/**
+ * Refuses anyone without access to the college that manages the book. The same
+ * database rule guards every coordinator read and write below; without this
+ * check a refused update changes no row and returns no error.
+ */
+async function assertManagesBook(supabase: Awaited<ReturnType<typeof createClient>>, documentId: string) {
+  // Not in the generated types yet, hence the casts.
+  const { data: manages, error } = await supabase
+    .rpc('is_org_coordinator_for_document' as never, { p_document_id: documentId } as never)
+  if (error) throw error
+  if (!manages) throw new Error('Document does not belong to your organization')
+}
+
 export async function releaseDocument(documentId: string) {
   const supabase = await createClient()
 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
-
-  // Verify the coordinator shares the same institution as the document's author
-  const { data: coordProfile } = await supabase
-    .from('users')
-    .select('institution, roles')
-    .eq('id', user.id)
-    .single()
-
-  if (!coordProfile?.roles?.includes('coordinator')) throw new Error('Not authorized')
-
-  const { data: doc } = await supabase
-    .from('documents')
-    .select('author:users!author_id ( institution )')
-    .eq('id', documentId)
-    .single()
-
-  const authorInstitution = (doc?.author as { institution: string | null } | null)?.institution
-  if (!authorInstitution || authorInstitution !== coordProfile.institution) {
-    throw new Error('Document does not belong to your organization')
-  }
 
   await markReleased(supabase, documentId)
   revalidatePath('/coordinator')
@@ -251,24 +244,7 @@ export async function assignAndReleaseDocument(documentId: string, reviewerIds: 
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  const { data: profile } = await supabase
-    .from('users')
-    .select('institution, roles')
-    .eq('id', user.id)
-    .single()
-
-  if (!profile?.roles?.includes('coordinator')) throw new Error('Not authorized')
-
-  const { data: doc } = await supabase
-    .from('documents')
-    .select('author:users!author_id ( institution )')
-    .eq('id', documentId)
-    .single()
-
-  const authorInstitution = (doc?.author as { institution: string | null } | null)?.institution
-  if (!authorInstitution || authorInstitution !== profile.institution) {
-    throw new Error('Document does not belong to your organization')
-  }
+  await assertManagesBook(supabase, documentId)
 
   if (reviewerIds.length > 0) {
     await createDocumentAssignments(supabase, documentId, reviewerIds, user.id)
@@ -284,14 +260,47 @@ export async function acceptDocument(documentId: string) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  // Resolve rubrics: every rubric assigned to the document gets its own review row,
-  // falling back to the preset rubric if none are assigned (mirrors ReviewerApp logic)
-  const { data: docRubrics } = await supabase
-    .from('document_rubrics')
+  // The database refuses a review without an open assignment, unless the book is in the
+  // public pool (trg_guard_review_assignment). A whole-book assignment (rubric_id null,
+  // old assign code) and a public book both cover every rubric of the book.
+  const { data: assignmentRows, error: assignmentsError } = await supabase
+    .from('document_assignments')
     .select('rubric_id')
     .eq('document_id', documentId)
+    .eq('reviewer_id', user.id)
+    .is('declined_at', null)
+    .is('removed_at', null)
+    .is('cancelled_at', null)
 
-  let rubricIds = (docRubrics ?? []).map(r => r.rubric_id)
+  if (assignmentsError) throw assignmentsError
+  // rubric_id is not in the generated types (types/database.types.ts) yet, hence the cast.
+  const assignments = (assignmentRows as unknown as { rubric_id: string | null }[] | null) ?? []
+
+  let publicPool = false
+  if (assignments.length === 0) {
+    const { data: doc, error: docError } = await supabase
+      .from('documents')
+      .select('submission_scope, is_draft, author_id')
+      .eq('id', documentId)
+      .maybeSingle()
+    if (docError) throw docError
+    publicPool = !!doc && !doc.is_draft && doc.author_id !== user.id &&
+      ((doc.submission_scope ?? []) as string[]).includes('public')
+    if (!publicPool) throw new Error('You are not assigned to review this document.')
+  }
+
+  const wholeBook = publicPool || assignments.some(a => a.rubric_id === null)
+  let rubricIds = wholeBook ? [] : [...new Set(assignments.map(a => a.rubric_id).filter((id): id is string => id !== null))]
+
+  // Whole book or public book: every rubric of the document gets its own review row,
+  // falling back to the preset rubric if none are set (mirrors ReviewerApp logic)
+  if (wholeBook) {
+    const { data: docRubrics } = await supabase
+      .from('document_rubrics')
+      .select('rubric_id')
+      .eq('document_id', documentId)
+    rubricIds = (docRubrics ?? []).map(r => r.rubric_id)
+  }
 
   if (rubricIds.length === 0) {
     const { data: presets } = await supabase
@@ -419,40 +428,16 @@ export async function updateAndSubmitDraft(
 
 type CoordSupabase = Awaited<ReturnType<typeof createClient>>
 
-/**
- * Verify the current user is a coordinator whose institution matches the review's
- * document author, and return the review's document id. Mirrors releaseDocument's
- * institution check; RLS enforces the same rule as a second line of defense.
- */
-async function assertCoordinatorForReview(
-  supabase: CoordSupabase,
-  userId: string,
-  reviewId: string
-): Promise<string> {
-  const { data: coord } = await supabase
-    .from('users')
-    .select('institution, roles')
-    .eq('id', userId)
-    .single()
-
-  if (!coord?.roles?.includes('coordinator')) throw new Error('Not authorized')
-
+/** Refuses anyone who does not manage the review's book, and returns the book's id. */
+async function assertCoordinatorForReview(supabase: CoordSupabase, reviewId: string): Promise<string> {
   const { data: review } = await supabase
     .from('reviews')
-    .select('document_id, document:documents!document_id ( author:users!author_id ( institution ) )')
+    .select('document_id')
     .eq('id', reviewId)
-    .single()
+    .maybeSingle()
 
   if (!review) throw new Error('Review not found')
-
-  const authorInstitution = (
-    (review.document as { author: { institution: string | null } | null } | null)?.author
-  )?.institution
-
-  if (!coord.institution || !authorInstitution || authorInstitution !== coord.institution) {
-    throw new Error('Review does not belong to your organization')
-  }
-
+  await assertManagesBook(supabase, review.document_id)
   return review.document_id
 }
 
@@ -462,7 +447,7 @@ export async function approveReview(reviewId: string) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  const documentId = await assertCoordinatorForReview(supabase, user.id, reviewId)
+  const documentId = await assertCoordinatorForReview(supabase, reviewId)
 
   const { error } = await supabase
     .from('reviews')
@@ -493,7 +478,7 @@ export async function returnReviewToReviewer(reviewId: string, note: string) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
 
-  const documentId = await assertCoordinatorForReview(supabase, user.id, reviewId)
+  const documentId = await assertCoordinatorForReview(supabase, reviewId)
 
   const { error: updateError } = await supabase
     .from('reviews')

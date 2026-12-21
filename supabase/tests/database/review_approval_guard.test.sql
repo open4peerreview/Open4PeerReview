@@ -4,6 +4,8 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(14);
 
+insert into public.institutions (name) values ('Approval College'), ('Other College')
+  on conflict (name) do nothing;
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000b101', 'approval-author@example.test'),
   ('00000000-0000-0000-0000-00000000b102', 'approval-reviewer@example.test'),
@@ -30,6 +32,10 @@ from (values
   ('00000000-0000-0000-0000-00000000b303', 3, 'submitted',   'pending',           null,           null)
 ) as v(id, n, status, approval, note, decided)
 join rubric_no r on r.n = v.n;
+
+-- A reviewer starts a review only for assigned work (review_assignment_guard).
+insert into public.document_assignments (document_id, reviewer_id, assigned_by)
+values ('00000000-0000-0000-0000-00000000b201', '00000000-0000-0000-0000-00000000b102', '00000000-0000-0000-0000-00000000b103');
 
 -- The reviewer.
 set local role authenticated;

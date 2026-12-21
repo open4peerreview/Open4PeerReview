@@ -549,7 +549,7 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
 
   const { data: doc, error: docError } = await supabase
     .from('documents')
-    .select('id, title, author_id, storage_path, file_type, content_fingerprint, pages, platform, source_url, course_access_code, submission_scope, report_status, revised_link, author:users!author_id(institution), document_rubrics(rubric:rubrics(id, title, rubric_items(id)))')
+    .select('id, title, author_id, storage_path, file_type, content_fingerprint, pages, platform, source_url, course_access_code, submission_scope, report_status, revised_link, document_rubrics(rubric:rubrics(id, title, rubric_items(id)))')
     .eq('id', documentId)
     .single()
 
@@ -562,18 +562,12 @@ export async function getDocumentFeedback(supabase: Client, documentId: string) 
   // independently of authorship so a coordinator who also authored the document
   // still gets the coordinator view — seeing pending reviews and able to
   // approve/return them — rather than being locked into the author view.
-  const { data: viewer } = await supabase
-    .from('users')
-    .select('roles, institution')
-    .eq('id', user.id)
-    .single()
-
-  const viewerRoles = (viewer?.roles ?? []) as string[]
-  const authorInstitution = (doc.author as { institution: string | null } | null)?.institution
-  const isCoordinator =
-    viewerRoles.includes('coordinator') &&
-    !!viewer?.institution &&
-    viewer.institution === authorInstitution
+  // The database decides who manages the book, as it does for reading the reviews.
+  // Not in the generated types yet, hence the casts.
+  const { data: manages, error: managesError } = await supabase
+    .rpc('is_org_coordinator_for_document' as never, { p_document_id: documentId } as never)
+  if (managesError) throw managesError
+  const isCoordinator = Boolean(manages)
 
   if (!isAuthor && !isCoordinator) {
     // Otherwise the viewer must be a reviewer of this document to see its feedback.
@@ -809,11 +803,12 @@ export async function getCoordinatorDashboardData(supabase: Client) {
 
   const { data: coordProfile } = await supabase
     .from('users')
-    .select('institution')
+    .select('institution, institution_id')
     .eq('id', user.id)
     .single()
 
   const institution = coordProfile?.institution ?? null
+  const institutionId = coordProfile?.institution_id ?? null
 
   const [membersResult, docsResult, rubricsResult, subjectMattersResult] = await Promise.all([
     institution
@@ -827,7 +822,7 @@ export async function getCoordinatorDashboardData(supabase: Client) {
       ? supabase
           .from('documents')
           .select(`
-            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload,
+            id, title, file_type, created_at, submission_scope, coordinator_released_at, is_draft, coordinator_upload, managing_institution_id,
             authors, platform, subject_matter, creative_commons_license, public_review,
             author:users!author_id ( id, display_name, email, institution ),
             document_rubrics ( rubric:rubrics ( id, title ) ),
@@ -842,11 +837,11 @@ export async function getCoordinatorDashboardData(supabase: Client) {
   if (membersResult.error) throw membersResult.error
   if (docsResult.error) throw docsResult.error
 
-  const allOrgDocs = (docsResult.data ?? []).filter(doc => {
-    const scope: string[] = (doc.submission_scope ?? []) as string[]
-    const authorInstitution = (doc.author as { id: string; institution: string | null } | null)?.institution ?? null
-    return scope.includes('organization') && authorInstitution === institution
-  })
+  // The college that manages the book, as the database checks it. Not the author's
+  // college today: an author who moved would take the book out of the coordinator's list.
+  const allOrgDocs = (docsResult.data ?? []).filter(doc =>
+    institutionId !== null && doc.managing_institution_id === institutionId
+  )
 
   const coordinatorUserId = user.id
 

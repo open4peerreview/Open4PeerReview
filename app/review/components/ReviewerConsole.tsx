@@ -1022,7 +1022,9 @@ export function ReviewerConsole({
         const { error: siblingsError } = await supabase
           .from('reviews')
           .update(siblingUpdate)
-          .eq('document_id', document.id)
+          // Only the rubrics open here: a rubric the reviewer was removed from
+          // keeps its draft, and the database would refuse the whole update.
+          .in('id', allRubricIds.map(getReviewRowIdForRubric))
           .eq('reviewer_id', userId)
           .eq('status', 'in_progress')
           .neq('id', submittedReviewId)
@@ -1053,7 +1055,7 @@ export function ReviewerConsole({
       })
       return null
     },
-    [saveDraft, supabase, review, document, userId, onReviewUpdate, track, flush, scores, rubricItems, submittedRubricIds, allRubricIds, requiresCoordinatorApproval, getReviewRowIdForRubric]
+    [saveDraft, supabase, review, userId, onReviewUpdate, track, flush, scores, rubricItems, submittedRubricIds, allRubricIds, requiresCoordinatorApproval, getReviewRowIdForRubric]
   )
 
   const handleConfirmSubmit = useCallback(async () => {

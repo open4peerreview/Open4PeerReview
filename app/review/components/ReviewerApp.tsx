@@ -107,6 +107,8 @@ interface ReviewerAppProps {
 export function ReviewerApp({ userId, document, rubrics, existingReview, reviewNotesRows, requiresCoordinatorApproval = false }: ReviewerAppProps) {
   const [review, setReview] = useState<Review | null>(existingReview)
   const [creating, setCreating] = useState(false)
+  // The database refuses a new review without an open assignment, unless the book is in the public pool (42501).
+  const [notAssigned, setNotAssigned] = useState(false)
 
   const supabase = createBrowserSupabase()
 
@@ -166,6 +168,8 @@ export function ReviewerApp({ userId, document, rubrics, existingReview, reviewN
               .limit(1)
               .single()
             if (existing) setReview(existing as Review)
+          } else if (error.code === '42501') {
+            setNotAssigned(true)
           } else {
             console.error('Failed to create review:', error)
           }
@@ -183,6 +187,17 @@ export function ReviewerApp({ userId, document, rubrics, existingReview, reviewN
         <div className="text-center space-y-2">
           <p className="text-lg font-medium text-slate-700">No OER document available</p>
           <p className="text-sm text-slate-400">Please contact an administrator to upload a document.</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!review && notAssigned) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-surface">
+        <div className="text-center space-y-2">
+          <p className="text-title-md font-heading text-text-primary">You are not assigned to review this OER</p>
+          <p className="text-body-sm text-text-secondary">Accept it from your dashboard first, or ask your coordinator to assign you.</p>
         </div>
       </div>
     )

@@ -293,6 +293,8 @@ The team moved to a PR-based workflow in October 2026. The full guide, with comm
 - Never commit `.env*` files, keys, or tokens. The anon key is the only Supabase key that may appear in client or extension code.
 - Keep each PR to the one purpose of its branch. Note out-of-scope problems in the PR description instead of fixing them there, and open a separate issue for them.
 - When opening issues or PRs, use the templates and label scheme above.
+- Never publish a GitHub Release, create or move a tag, or push to the `production` branch — releasing is a deliberate, human-triggered step. See `docs/releasing.md`.
+- Never run `supabase db push` or `supabase link`, or any command with `--linked` or `--remote` (see Local Supabase Safety Rules above), and never write to or modify data in either hosted Supabase project ("O4PR Staging" or "O4PR Production").
 
 ---
 

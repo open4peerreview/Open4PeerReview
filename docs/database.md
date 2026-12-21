@@ -95,6 +95,11 @@ erDiagram
   for them, removes their review rows that were never started, and clears
   `coordinator_released_at` once nobody is assigned. It refuses to decline work
   that was already started.
+- `is_org_coordinator_for_document(p_document_id)` — true when the caller has
+  access (`access_grants`) to the college that manages the book
+  (`documents.managing_institution_id`), directly or through its district. Every
+  coordinator rule on reviews, scores, comments, annotations and assignments
+  uses it, and the old coordinator page's actions ask it before they write.
 - `release_document(p_document_id)` — RPC the old coordinator page calls to
   release a book to reviewers. Only the author can update `documents`, so this
   sets `coordinator_released_at` for the author's coordinator
@@ -106,8 +111,20 @@ erDiagram
   `coordinator_decided_at`, on insert or update. A reviewer may still set the
   approval back to `pending` and clear the note when they submit again. The
   coordinator API functions run as the database owner and are not checked.
+- `guard_review_assignment()` — trigger on `reviews`. A review never changes
+  `document_id`, `rubric_id` or `reviewer_id`. A new review needs
+  `reviewer_may_start_review(document, rubric, reviewer)`: either an open
+  assignment (not declined, removed or cancelled) of that reviewer to that book,
+  for that rubric or the whole book (`rubric_id` null), or a book in the public
+  pool (`submission_scope` has `public`, not a draft) that the reviewer did not
+  write, with one of the book's rubrics (any preset rubric when it has none).
+  Rows that already exist are not checked, so work begun without an assignment
+  keeps saving. The coordinator API functions run as the database owner and are
+  not checked.
 - `update_torus_document_pages(...)` — RPC the extension calls to persist Torus
   page metadata.
+
+**Ended work.** `review_work_ended(document, rubric, reviewer)` is true when the cycle is closed, or when every assignment the reviewer has for that rubric was declined, removed or cancelled. Triggers on `reviews`, `review_scores`, `score_comments`, `annotations` and `review_rubric_submissions` then refuse client writes, and skip starting a review made ahead of time. Drafts are kept. The coordinator API functions are not checked.
 
 ---
 
@@ -156,12 +173,12 @@ create policy "Users can manage messages in their own sessions"
   ));
 ```
 
-> ⚠️ The RLS policies for the **core** tables (`documents`, `reviews`,
-> `review_scores`, `annotations`, …) live only in the Supabase project, **not in
-> the repo**. There is no migrations directory capturing them (the top-level
-> `schema.sql` is an empty 0-byte placeholder). Treat the live Supabase
-> dashboard as the source of truth and export policies before making changes.
-> Run `get_advisors` (Supabase) periodically to catch tables with RLS disabled.
+The RLS policies for the **core** tables (`documents`, `reviews`,
+`review_scores`, `annotations`, …) are version-controlled in
+`supabase/migrations/` — the baseline migration
+(`20261125162225_remote_schema.sql`) mirrors what's on the hosted project, and
+later migrations layer on top. See "Migration process" below. Run
+`get_advisors` (Supabase) periodically to catch tables with RLS disabled.
 
 ---
 
@@ -185,28 +202,33 @@ create policy "Users can manage messages in their own sessions"
 
 ## Migration process
 
-There is **no top-level migration workflow** — no `supabase/` directory, no
-`config.toml`, no `seed.sql`, and no db scripts in `package.json`. Schema changes
-are applied **manually via the Supabase dashboard / SQL editor**, then types are
-regenerated. The only committed migration
-(`features/ai-chat/supabase/migrations/20260706_ai_chat_history.sql`) documents
-this convention in its own header comment.
+Schema changes are migration files in `supabase/migrations/`, applied with the
+Supabase CLI — see `CLAUDE.md`'s "Local Supabase (Docker)" section for the
+day-to-day commands (`npx supabase start`, `db reset`, `migration new`). CI's
+`database` job (`.github/workflows/ci.yml`) rebuilds a database from every
+migration plus `seed.sql` and runs the pgTAP tests in
+`supabase/tests/database/` on every PR, so a broken migration fails CI before
+merge.
 
-The de-facto process:
+There's also one older, separately-tracked migration outside this directory:
+`features/ai-chat/supabase/migrations/20260706_ai_chat_history.sql`, from
+before the top-level `supabase/` stack existed.
 
-1. Write the DDL (tables, columns, indexes, **and RLS policies**).
-2. Apply it in the Supabase **SQL editor**. The Supabase MCP server in
-   `.mcp.json` is **read-only** (`read_only=true`), so use it to inspect the
-   schema, policies, and advisors, not to apply migrations. To apply via MCP,
-   point a separate, non-read-only server entry at a Supabase **branch**.
-   Prefer a Supabase **branch** for anything risky, then merge.
-3. Regenerate the TypeScript types:
+The process for a schema change:
+
+1. `npx supabase migration new <name>` to create a new file under
+   `supabase/migrations/`, and write the DDL (tables, columns, indexes, **and
+   RLS policies**).
+2. Test it locally: `npx supabase db reset` rebuilds the local database from
+   every migration and `seed.sql`.
+3. Regenerate the TypeScript types against the local stack:
    ```bash
-   npx supabase gen types typescript --project-id <project-id> > types/database.types.ts
+   npx supabase gen types typescript --local > types/database.types.ts
    ```
-4. Commit the DDL alongside the regenerated types so the change is reviewable,
-   even though the running database was migrated out-of-band.
-
-> **Recommended improvement:** adopt a real top-level `supabase/migrations/`
-> directory and the Supabase CLI so schema (including RLS) is version-controlled
-> rather than living only in the hosted project.
+4. Open a PR with the migration file and the regenerated types together, so
+   the change is reviewable and CI's `database` job verifies it.
+5. Once merged, the migration is applied by hand to the hosted "O4PR Staging"
+   project, then to "O4PR Production" before a release that needs it — see
+   [releasing.md](releasing.md). Never run `supabase link` or
+   `supabase db push` (or anything with `--linked`/`--remote`) without
+   teammates' approval, since those write to the shared hosted projects.

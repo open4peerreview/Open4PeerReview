@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { createDocumentAssignments, assignRubrics, updateDocumentContent } from '@/lib/supabase/queries'
+import { createDocumentAssignments, assignRubrics, submitWithRubrics, updateDocumentContent } from '@/lib/supabase/queries'
 
 /**
  * Releases a book through the database function. Coordinators may not update
@@ -71,6 +71,20 @@ export async function saveReviewerAssignments(documentId: string, reviewerIds: s
   revalidatePath('/coordinator')
 }
 
+/** Deletes the book, then its PDF (unique per book): a refused or missed delete keeps the file. */
+async function deleteBookThenFile(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  documentId: string,
+  doc: { storage_path: string | null; file_type: string | null },
+) {
+  const { data: deleted, error } = await supabase.from('documents').delete().eq('id', documentId).select('id')
+  if (error) throw error
+  if (!deleted?.length) throw new Error('Not authorized')
+  if (doc.storage_path && doc.file_type === 'pdf') {
+    await supabase.storage.from('documents').remove([doc.storage_path])
+  }
+}
+
 /** Author or coordinator deletes a draft document */
 export async function deleteDraft(documentId: string) {
   const supabase = await createClient()
@@ -86,23 +100,16 @@ export async function deleteDraft(documentId: string) {
   if (!doc || doc.author_id !== user.id) throw new Error('Not authorized')
   if (!doc.is_draft) throw new Error('Only drafts can be deleted')
 
-  // Delete PDF from storage (PDFs are unique per document)
-  if (doc.storage_path && doc.file_type === 'pdf') {
-    await supabase.storage.from('documents').remove([doc.storage_path])
-  }
-
-  const { error } = await supabase
-    .from('documents')
-    .delete()
-    .eq('id', documentId)
-
-  if (error) throw error
+  await deleteBookThenFile(supabase, documentId, doc)
   revalidatePath('/coordinator')
   revalidatePath('/author')
 }
 
-/** Author deletes any document they own (draft or submitted), cascading to reviews */
-export async function deleteDocument(documentId: string) {
+/**
+ * Author deletes a document they own, with the assignments nobody has started.
+ * Returns why it was refused: a thrown message does not reach the page in production.
+ */
+export async function deleteDocument(documentId: string): Promise<{ refused: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Not authenticated')
@@ -115,26 +122,23 @@ export async function deleteDocument(documentId: string) {
 
   if (!doc || doc.author_id !== user.id) throw new Error('Not authorized')
 
-  // Block deletion once any reviewer has started or submitted a review
+  // The author sees approved reviews only. The database refuses for the others
+  // (trg_guard_author_books).
   const { count } = await supabase
     .from('reviews')
     .select('id', { count: 'exact', head: true })
     .eq('document_id', documentId)
     .in('status', ['in_progress', 'submitted'])
+  if (count) return { refused: 'Cannot delete a submission that is under review or has been reviewed.' }
 
-  if (count && count > 0) throw new Error('Cannot delete a submission that is under review or has been reviewed.')
-
-  if (doc.storage_path && doc.file_type === 'pdf') {
-    await supabase.storage.from('documents').remove([doc.storage_path])
+  try {
+    await deleteBookThenFile(supabase, documentId, doc)
+  } catch (error) {
+    if ((error as { code?: string }).code === '42501') return { refused: (error as { message: string }).message }
+    throw error
   }
-
-  const { error } = await supabase
-    .from('documents')
-    .delete()
-    .eq('id', documentId)
-
-  if (error) throw error
   revalidatePath('/author')
+  return { refused: null }
 }
 
 /** Author or coordinator adds/replaces the PDF content on a draft document */
@@ -409,12 +413,11 @@ export async function updateAndSubmitDraft(
       creative_commons_license: data.creativeCommonsLicense as any,
       third_party_content_disclosure: data.thirdPartyContentDisclosure,
       submission_scope: data.submissionScope,
-      is_draft: false,
     })
     .eq('id', documentId)
 
   if (error) throw error
-  await assignRubrics(supabase, documentId, data.rubricIds)
+  await submitWithRubrics(supabase, documentId, data.rubricIds)
   revalidatePath('/coordinator')
 }
 

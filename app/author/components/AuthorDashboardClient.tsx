@@ -144,6 +144,13 @@ export function AuthorDashboardClient({ displayName, documents, rubrics, customS
   const [sortBy, setSortBy] = useState<SortOrder>('recent')
   const [showUpload, setShowUpload] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // Kept with its book: the answer can arrive after another book's dialog was opened.
+  const [refusal, setRefusal] = useState<{ id: string; reason: string } | null>(null)
+  const deleteRefused = refusal && refusal.id === deletingId ? refusal.reason : null
+  const closeDelete = () => {
+    setDeletingId(null)
+    setRefusal(null)
+  }
   const [draftDocumentIdForModal, setDraftDocumentIdForModal] = useState<string | null>(null)
 
   const draftDocuments = documents.filter(d => d.is_draft)
@@ -394,16 +401,19 @@ export function AuthorDashboardClient({ displayName, documents, rubrics, customS
 
       <ConfirmationDialog
         isOpen={deletingId !== null}
-        onClose={() => setDeletingId(null)}
-        title="Delete submission?"
-        message="This will permanently remove the submission and all associated reviews. This cannot be undone."
-        discardLabel="Delete"
-        confirmLabel="Cancel"
+        onClose={closeDelete}
+        title={deleteRefused ? 'Submission not deleted' : 'Delete submission?'}
+        message={deleteRefused ?? 'This will permanently remove the submission. This cannot be undone.'}
+        discardLabel={deleteRefused ? undefined : 'Delete'}
+        confirmLabel={deleteRefused ? 'OK' : 'Cancel'}
         onDiscard={async () => {
-          if (deletingId) await deleteDocument(deletingId)
-          setDeletingId(null)
+          if (deletingId) {
+            const { refused } = await deleteDocument(deletingId)
+            if (refused) return setRefusal({ id: deletingId, reason: refused })
+            setDeletingId(current => (current === deletingId ? null : current))
+          }
         }}
-        onConfirm={() => setDeletingId(null)}
+        onConfirm={closeDelete}
       />
     </>
   )

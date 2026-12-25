@@ -178,7 +178,7 @@ export async function submitOpenStaxLink(
       content_fingerprint: opts.fingerprint,
       platform: opts.platform,
       submission_scope: opts.submissionScope,
-      is_draft: opts.isDraft ?? false,
+      is_draft: true, // until its rubrics are saved
       coordinator_upload: opts.coordinatorUpload ?? false,
       public_review: opts.publicReview ?? false,
       pages: opts.additionalPages?.length ? (opts.additionalPages as import('@/types/database.types').Json) : null,
@@ -188,11 +188,12 @@ export async function submitOpenStaxLink(
 
   if (error) throw error
 
-  if (opts.rubricIds.length > 0) {
-    await assignRubrics(supabase, data.id, opts.rubricIds)
+  if (opts.isDraft) {
+    if (opts.rubricIds.length > 0) await assignRubrics(supabase, data.id, opts.rubricIds)
+    return data
   }
-
-  return data
+  await submitWithRubrics(supabase, data.id, opts.rubricIds)
+  return { ...data, is_draft: false }
 }
 
 /** Update content fields on an existing draft (used when adding/replacing PDF or URL) */
@@ -230,10 +231,12 @@ export async function assignRubrics(
   rubricIds: string[]
 ) {
   // Remove existing assignments first
-  await supabase
+  const { error: deleteError } = await supabase
     .from('document_rubrics')
     .delete()
     .eq('document_id', documentId)
+
+  if (deleteError) throw deleteError
 
   if (rubricIds.length === 0) return
 
@@ -242,6 +245,36 @@ export async function assignRubrics(
     .insert(rubricIds.map(rubricId => ({ document_id: documentId, rubric_id: rubricId })))
 
   if (error) throw error
+}
+
+/**
+ * Saves a draft's rubrics, then submits it. In this order, because a reviewer can
+ * start a submitted book at once, and its rubrics cannot change after that.
+ */
+export async function submitWithRubrics(supabase: Client, documentId: string, rubricIds: string[]) {
+  let failed = false
+  try {
+    await assignRubrics(supabase, documentId, rubricIds)
+    const { data, error } = await supabase.from('documents').update({ is_draft: false }).eq('id', documentId).select('id')
+    if (error) throw error
+    if (!data?.length) throw new Error('No row was changed')
+  } catch (error) {
+    console.error('Could not submit the draft', error)
+    failed = true
+  }
+
+  // The book itself says whether it was submitted: a reply can get lost after the
+  // update, and an update of a draft deleted in another window gives no error.
+  const { data, error } = await supabase.from('documents').select('is_draft').eq('id', documentId)
+  if (!error && data.length === 0) {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('You were signed out before the book was submitted. Sign in and look under Drafts.')
+    throw new Error('This draft no longer exists. Please submit it again.')
+  }
+  if (error && failed) {
+    throw new Error('We could not check whether the book was submitted. Reload the page and look for it before you submit again.')
+  }
+  if (!error && data[0].is_draft) throw new Error('The book was not submitted. A copy is saved under Drafts.')
 }
 
 /** Insert a document row for an OLI Torus course link */
@@ -280,7 +313,7 @@ export async function submitTorusLink(
       platform: 'OLI Torus',
       course_access_code: opts.courseAccessCode,
       submission_scope: opts.submissionScope,
-      is_draft: opts.isDraft ?? false,
+      is_draft: true, // until its rubrics are saved
       coordinator_upload: opts.coordinatorUpload ?? false,
       public_review: opts.publicReview ?? false,
     })
@@ -289,11 +322,12 @@ export async function submitTorusLink(
 
   if (error) throw error
 
-  if (opts.rubricIds.length > 0) {
-    await assignRubrics(supabase, data.id, opts.rubricIds)
+  if (opts.isDraft) {
+    if (opts.rubricIds.length > 0) await assignRubrics(supabase, data.id, opts.rubricIds)
+    return data
   }
-
-  return data
+  await submitWithRubrics(supabase, data.id, opts.rubricIds)
+  return { ...data, is_draft: false }
 }
 
 /** Save a metadata-only draft with no content source yet */

@@ -384,7 +384,7 @@ export function FeedbackView({
         .sort((a, b) => (a.rubric_item!.sort_order ?? 0) - (b.rubric_item!.sort_order ?? 0))
     : []
 
-  const reviewerName = review?.reviewer?.display_name ?? review?.reviewer?.email ?? 'Anonymous Reviewer'
+  const reviewerName = review?.reviewer?.display_name ?? 'Anonymous Reviewer'
   // Prefer the selected rubric's own release date; fall back to the review-level date.
   const selectedRubricSubmittedAt =
     review?.review_rubric_submissions?.find(s => s.rubric_id === selectedRubricId)?.submitted_at

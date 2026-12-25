@@ -38,7 +38,7 @@ async function LegacyCoordinatorReviewPage({ supabase, documentId }: { supabase:
       : await getSignedUrl(supabase, data.document.storage_path)
 
     const firstReview = data.reviews[0] ?? null
-    const reviewerName = firstReview?.reviewer?.display_name ?? firstReview?.reviewer?.email ?? 'Anonymous Reviewer'
+    const reviewerName = firstReview?.reviewer?.display_name ?? 'Anonymous Reviewer'
 
     return (
       <main className="flex-1 min-h-0 flex flex-col">

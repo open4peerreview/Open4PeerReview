@@ -22,7 +22,6 @@ type Supabase = Awaited<ReturnType<typeof createClient>>
 type Doc = Awaited<ReturnType<typeof getAllDocumentsWithRubrics>>[number]
 type ReviewScoreRow = { id: string; rubric_item_id: string; criterion_scores: string[] }
 type ReviewRow = { id: string; status: string; reviewer_id: string; submitted_at: string | null; rubric_id: string | null; notes: string | null; review_scores: ReviewScoreRow[]; review_rubric_submissions?: { rubric_id: string }[] }
-type AuthorRow = { display_name: string | null; email: string } | null
 type RubricRow = { id: string; title: string; rubric_items?: { id: string }[] }
 
 function getFileLabel(fileType: string | null): string {
@@ -46,8 +45,7 @@ function licenseOf(doc: Doc) {
 }
 
 function authorOf(doc: Doc) {
-  const author = doc.author as AuthorRow
-  return author?.display_name ?? author?.email ?? 'Unknown'
+  return doc.author?.display_name ?? 'Unknown'
 }
 
 // ── On the contract ──────────────────────────────────────────────────────────
